@@ -1,0 +1,123 @@
+# BakedBar 420.69.40: Play build, rebrand and audit fixes
+
+Built Nov 25, 2026 (MST) from the GWBGE 420.69.39 web app (`gwbge-apk/src/assets/public`, unchanged) in a fresh Capacitor 8.6.3 Android project. The originals were not modified.
+
+| | Before (GWBGE 420.69.39) | After (BakedBar 420.69.40) |
+|---|---|---|
+| Package / applicationId | `com.gwbuildengine.app` | `com.bakedbar.buildgen` |
+| Launcher label | GWBGE | BakedBar |
+| In-app title | GW Build Generator Engine | BakedBar, with the tagline "Build Generator" |
+| Play title | n/a | BakedBar: Build Generator |
+| versionCode / versionName | 4206939 / 420.69.39 | 4206940 / 420.69.40 |
+| min / target / compile SDK | 22 / 34 / 34 | 24 / 36 / 36 |
+| Format / signer | APK (apktool repack), Android Debug cert | AAB + universal APK, private upload key (RSA 4096) |
+| Permissions | INTERNET, READ_EXTERNAL_STORAGE (≤32), WRITE_EXTERNAL_STORAGE (≤28), legacy storage flag | none, apart from AndroidX's signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` |
+| Size | APK 12.46 MB (20.86 MB unpacked, 1,863 entries), classes.dex 6.2 MB | AAB 8.84 MB; universal APK 8.32 MB (11.09 MB unpacked, 1,712 entries), classes.dex 1.17 MB |
+
+**Important: this installs as a separate app.** The package name changed from `com.gwbuildengine.app` to `com.bakedbar.buildgen`, so on Aaron's phone BakedBar installs alongside the old GWBGE. Nothing carries over automatically: Favorites and History stay with the old app. To move them, use **Export Favorites** in the old app and **Import Favorites** in BakedBar, then uninstall GWBGE. Package names are permanent on Play, so register `com.bakedbar.buildgen` in Play Console.
+
+## Audit items
+
+Status key: FIXED, PASS (still meets the requirement), OPEN (still needs work), TODO (Play Console or listing work for Aaron).
+
+| # | Item | Status | What changed / evidence |
+|---|---|---|---|
+| 1.1 | Target API | FIXED | targetSdkVersion 36 (aapt2). |
+| 1.2 | compileSdk | FIXED | compileSdk 36 (platform 36, build-tools 36). |
+| 1.3 | minSdk | PASS (raised) | Capacitor 8 needs minSdk 24, so Android 5.1 to 6.0 devices are dropped. |
+| 1.4 | Upload format | FIXED | `./gradlew bundleRelease` produces the AAB. apktool is no longer used. |
+| 1.5 | Version | FIXED | 4206940 / 420.69.40. The footer, About and privacy page all show 420.69.40. |
+| 1.6 | Package name | FIXED (changed) | `com.bakedbar.buildgen`. Register it in Play Console (developer verification). |
+| 1.7 / 1.8 | 64-bit and 16 KB | PASS (N/A) | No `.so` files in the APK. |
+| 1.9 | Size | FIXED | See the table above. R8 and the dev-file cleanup shrank it by about 33%. |
+| 2.1 | Signing schemes | PASS | APK: v2 and v3 (v1 isn't needed at minSdk 24). AAB: JAR-signed (`jarsigner`: jar verified). |
+| 2.2 | Debug certificate | FIXED | New upload key `CN=BakedBar Upload`, RSA 4096, valid until Oct 3, 2059. SHA-256 `FE:1D:BA:93:D8:EC:FB:7B:F2:2B:A7:81:18:90:3A:44:EA:0D:FD:C7:CC:CA:EA:6A:99:5F:98:08:88:5F:4B:57`. Enroll in Play App Signing; Google holds the app-signing key and this is only the upload key. |
+| 2.3 | Unprotected META-INF entries | FIXED | `apksigner verify -v` shows no warnings. |
+| 2.4 | Keystore not shipped | PASS | No .jks or .keystore inside the AAB or APK. The key lives only in `/workspace/gwsb/keys` and `BakedBar-upload-key.zip`. |
+| 3.1 | Debuggable | PASS | Release build, `debuggable false`, WebView debugging off. |
+| 3.2 | Cleartext | PASS (explicit) | `android:usesCleartextTraffic="false"`. Capacitor uses the `https` scheme. |
+| 3.3 | INTERNET unused | FIXED | Removed. The code has no fetch/XHR/WebSocket/beacon calls, and the CSP sets `connect-src 'self'`. Capacitor serves the web app from the APK through an intercepted `https://localhost`, which doesn't need network access. **Check on the Fold 4; see "Not verified" below.** |
+| 3.4 | Storage permissions / legacy flag | FIXED | `requestLegacyExternalStorage`, READ_EXTERNAL_STORAGE and WRITE_EXTERNAL_STORAGE are all gone. Save writes to app-specific storage (`Directory.External`, no permission needed), then opens the Share sheet. The best-effort Documents copy still runs on Android 11+ but is skipped on Android 7 to 10. |
+| 3.5 | Sensitive permissions | PASS | None. |
+| 3.6 | Explicit `exported` | PASS | MainActivity `true` (launcher); FileProvider and androidx-startup `false`; ProfileInstallReceiver `true`, guarded by `android.permission.DUMP`. |
+| 3.7 | `<queries>` | PASS | None. |
+| 3.8 | Backup | FIXED | `dataExtractionRules` (Android 12+) and `fullBackupContent` (Android 11 and lower) back up app-private data (Favorites, History, settings) and exclude saved template files. This is disclosed in the privacy policy. |
+| 3.9 | FileProvider scope | FIXED | `file_paths.xml` now covers only `external-files-path "BakedBar Builds/"` plus the app's own cache dirs. All `external-path` (shared storage) entries are removed. Save and Share use files in `BakedBar Builds/`. |
+| 3.10 | Cordova `<access>` / CSP | FIXED | `config.xml` no longer has `<access origin="*"/>` (the build script strips it after `cap sync`). index.html and privacy.html have a CSP meta tag: `default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'`. The only inline handler (the footer `onclick`) moved to `about.js`. Smoke test: 0 CSP violations, and the GA worker runs. |
+| 3.11 | DebugProbesKt / Cordova leftovers | FIXED | `DebugProbesKt.bin`, `org/apache/cordova/allowlist/*` and the empty `cordova.js` / `cordova_plugins.js` are excluded. |
+| 3.12 | R8 | FIXED | `minifyEnabled true` and `shrinkResources true` with Capacitor-safe keep rules. Upload `BakedBar-420.69.40-mapping.txt` to Play (it is also embedded in the AAB's BUNDLE-METADATA). |
+| 4.1 | Label | FIXED | Launcher and activity label "BakedBar". |
+| 4.2 | Icons | PASS | The original helmet adaptive icon (background, foreground, monochrome) was ported unchanged; it has no "GW" text or game logo. The original `splash.png` was Capacitor's stock placeholder logo, so it was replaced with a plain black launch background. Android 12+ shows the launcher icon on that background (no new art). |
+| 4.3 | 512 px store icon | PASS | `store-listing/store-icon-512.png` (512×512 RGBA, 198 KB). |
+| 4.4 | Edge-to-edge / large screens | FIXED in code; check on device | `viewport-fit=cover` and Capacitor 8 SystemBars `insetsHandling: css`. New CSS adds safe-area insets (top, left, right) to the body, dialogs, card focus view and the Generate bar; the bottom inset was already handled. Activity is resizeable with no orientation lock. Back button and predictive back (Capacitor App plugin) close an open dialog first, then go back a page, then minimize. |
+| 4.5 | Accessibility | FIXED | All skill-icon `<img>`s get `alt` = skill name (0 missing in the smoke test). aria-labels added to the ★ favorite, ▾ collapse and −/+ text-size buttons. Touch targets weren't re-measured; check the pre-launch report. |
+| 5.1 | In-app privacy policy | PASS (rewritten) | See 5.3. |
+| 5.2 | Public privacy URL | TODO (Aaron) | Host `privacy-policy.html` (e.g. GitHub Pages) and enter the URL in Play Console → App content. |
+| 5.3 | Policy accuracy | FIXED | Rewritten for the Android app. It covers: no data collected or transmitted; on-device storage (Favorites, History, last party, prefs) and how to delete it; Android backup; clipboard writes only, never reads; user-initiated Save and Share; no permissions; no ads, analytics or SDKs; children; changes; contact alphametagamma420@gmail.com; effective Nov 25, 2026; unofficial disclaimer and ArenaNet notice. The developer is named as "the BakedBar developer, as named on the Google Play listing"; replace that with the exact Play developer name if you want. |
+| 5.4 / 5.5 | Data safety / ads | PASS | Answer: no data collected or shared, no ads. |
+| 6.1 | Dev clutter | FIXED | Only runtime files ship, traced from index.html, app.js and ga-worker.js: index.html, styles.css, app.js, engine.js, codec.js, tplzip.js, native.js, store.js, ga-worker.js, about.js, privacy.html, privacy-back.js, data/data.js, data/pools.js, the 1,320 skill icons and 6 favicons. Excluded: engine.js.orig, engine_probe.js, README.md, screenshot.png, tests/, tools/, data/skills.json (a duplicate of data.js) and data/premade_skill_aliases.json (build-time only). |
+| 6.2 | apktool .bak | N/A | No longer used. |
+| 6.3 | debug.keystore | OPEN (Aaron) | Not in any deliverable. The original `gwbge-apk/` folder still has it, so don't share that folder. |
+| 7.1 | ArenaNet notice | PASS | Verbatim in the footer, the About dialog, the privacy page and the listing draft. |
+| 7.2 | Unofficial disclaimer | FIXED | "BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, sponsored, or approved by ArenaNet, LLC or NCSOFT Corporation." appears in the footer, About, the privacy page and the listing draft. |
+| 7.3 | ArenaNet icons and descriptions | OPEN (accepted) | Kept, per Aaron's decision. ArenaNet's permission is revocable. |
+| 7.4 | Monetization | OPEN (risk) | Aaron plans to charge $2.99. ArenaNet's Content Terms only allow app sales under the GW2 API terms, which this app doesn't use. On top of that, PvXwiki-derived data is CC BY-NC-SA (see below). |
+| 7.5 | Community data attribution | FIXED (credits added) | About → Credits names the official game wiki (wiki.guildwars.com, GFDL 1.3+ for contributor text; game content is not GFDL), PvXwiki (gwpvx.fandom.com, CC BY-NC-SA 2.5) and gw-memorial.net. |
+| 7.6 | Not a cheat | PASS | Template generator only. |
+| 7.7 / 8.x | Content rating, Play Console | TODO (Aaron) | See "Only Aaron can do" below. |
+
+## Rebrand details (user-visible text only; engine and gameplay logic unchanged)
+
+All edits are applied by `scripts/prepare-www.js`, which errors out if any expected string isn't found.
+- **index.html:** `<title>` is "BakedBar: Build Generator"; the h1 is "BakedBar" with the tagline "Build Generator". The Save All tooltip and the How to Use guide (lead text, Save, Install in the game) no longer name the game. The install path now reads "the game's Templates\Skills folder (inside its folder in Documents)". The footer has About and Privacy Policy buttons, the version is v420.69.40, and the unofficial disclaimer sits above the ArenaNet notice. A new About dialog shows the version, description, disclaimer, notice, credits, support email and a privacy link. The guide's section 14 mentions About.
+- **app.js:** the template import placeholder is "Paste a skill template code". Save tooltips say "skill template file(s)". The favorites export is named `bakedbar-favorites.json` and now uses the same native Save/Share path as template files; the old `<a download>` did nothing inside the Android WebView. Skill icons have alt text, and the ★ button has an aria-label.
+- **engine.js:** the one user-visible string, "Guild Wars allows only one stance at a time.", is now "Only one stance can be active at a time." Comments were neutralized. No logic changes.
+- **native.js:** the save folder is now `BakedBar Builds/` (was `GW Builds/`).
+- **tplzip.js:** the Save All zip is named `BakedBar Party Builds YYYY-MM-DD HHMM.zip`. Per-build `.txt` names are unchanged and never contained the game name.
+- **codec.js, store.js, styles.css:** header comments only.
+- **Android:** label and app_name are "BakedBar"; appId is `com.bakedbar.buildgen`.
+
+## Remaining matches in shipped files
+
+Case-insensitive grep of the APK's `assets/public` for `guild wars|guildwars|gwbge|gw build|\bGW\b`:
+
+| Where | Hit | Why it stays |
+|---|---|---|
+| index.html footer, index.html About, privacy.html | "Guild Wars", "Guild Wars 2", "GW2" inside the ArenaNet notice | Required verbatim by ArenaNet (exception 1). |
+| index.html About → Credits | `wiki.guildwars.com`, `gw-memorial.net` | Source domains in the license attribution. GFDL and CC BY-NC-SA attribution has to identify the source, so these are cited as bare domain names, not as the game's name. Remove them if you decide attribution isn't needed. |
+| data/data.js | 1,318 × `https://www.gw-memorial.net/...` and 2 × `https://wiki.guildwars.com/...` in each skill's `u` (source URL) field | Data only: never rendered, linked or fetched (app.js and engine.js never read `.u`). Left as-is so the data file isn't changed. |
+| store.js | localStorage keys `gwbge.favorites.v1`, `gwbge.history.v1`, `gwbge.session.v1`, probe key `__gwbge_probe` | Internal storage identifiers that are never shown. Kept so the stored-data format matches the web and desktop builds. |
+
+The headless smoke test checks `document.body.innerText` on the main page after Generate, in the How to Use guide, in About and on the privacy page. Outside the notice and disclaimer, the only hits are the two credit domains in About.
+
+## PvXwiki (CC BY-NC-SA 2.5) content in the app: report only, nothing removed
+
+Fandom's siteinfo for gwpvx.fandom.com reports **CC BY-NC-SA 2.5**.
+1. **`data/pools.js` → `pvx`: 851 build bars** (the "PvXwiki" pool), alongside 3,254 "Pre-made" bars. Each record holds profession pair, 8 skill IDs, attribute allocation, role and template code; there's no PvXwiki prose. Per the README they were imported from `pvx_pve_main.json` / `pvx_hero_builds.json` / `pvx_all_good_plus.json` and repaired (legal attributes, 1 elite, no Res Signet). Generate always draws from this pool (`ALL_POOLS.pvx = true`), so PvXwiki bars can appear in any generated party; cards don't label them.
+2. **`engine.js` hero-team presets (`PV`, about line 3477), described in code as "PvXwiki-vetted hero-team presets"**: identity bars such as Panic Mesmer, Soul Twisting, Minion Bomber and Signet of Spirits, with fixed 8-skill bars and flex slots. These look like well-known PvXwiki hero builds.
+3. **`engine.js` rubric (about line 1793): "PvXwiki 'Writing good builds' turned into checks."** These are ideas and rules rewritten as code, not copied text.
+4. A missing-pool warning can show the label "PvXwiki" (`POOL_LABEL`).
+
+Whether a skill-bar combination is copyrightable at all is doubtful (it's close to a fact or a recipe). Still, a curated set of 851 bars could be treated as a protected compilation, and the NC term would then bar a $2.99 paid app from using it. To sell without that risk, you could ship a paid build with `pvx` pool entries and PvX-derived presets turned off. That's a product decision for Aaron; nothing was removed here. The "Pre-made" pool comes from game monster bars and other sources (README), so it's not PvXwiki.
+
+## Not verified here / caveats
+
+- **Not run on a real device.** The box has no KVM, and under software emulation the Android WebView renderer crashed on launch for both the original GWBGE APK and BakedBar, so it's an emulator limit, not this build. Install `BakedBar-420.69.40-universal.apk` on the Fold 4 and check: the app loads offline (this confirms the INTERNET removal), Generate works, Copy, Save/Share of .txt and .zip, Export/Import Favorites, the back button, the fold and unfold, and the status/nav bar overlap. **If the app ever opens to a blank page,** re-add `<uses-permission android:name="android.permission.INTERNET"/>` to `android/app/src/main/AndroidManifest.xml`, bump versionCode, and rebuild.
+- The CSP blocks inline scripts. Capacitor injects its bridge with `addDocumentStartJavaScript`, which isn't affected by the CSP, on any WebView from about 2020 on. On a very old, never-updated WebView, Capacitor falls back to an inline script that the CSP would block.
+
+## Only Aaron can do
+
+1. Host `privacy-policy.html` at a public URL and enter it in Play Console → App content → Privacy policy.
+2. Play Console: developer verification and package registration for `com.bakedbar.buildgen`; enroll in Play App Signing and upload the AAB with the upload key in `BakedBar-upload-key.zip`; closed test with 12+ testers for 14 days (personal accounts); store listing (title, short and full description from `store-listing/listing-draft.md`, the 512 icon, a 1024×500 feature graphic, phone, 7" and 10" screenshots); content rating (IARC); target audience (13+); Data safety (no data collected or shared); Ads = No; category and contact email; the pre-launch report.
+3. Decide on pricing given the ArenaNet terms (7.4) and the PvXwiki NC content.
+4. Back up `BakedBar-upload-key.zip` to two private places. Never share it or `debug.keystore`.
+
+## Rebuilding
+
+```bash
+cd bakedbar && npm ci
+# needs JDK 21, Android SDK (platform 36, build-tools 36), bundletool jar at ../tools/ (or set BUNDLETOOL_JAR)
+BAKEDBAR_KEYS_DIR=/path/to/keys scripts/build-release.sh     # -> release/*.aab, *-universal.apk, mapping
+node tests-smoke/smoke.js out/                                # headless smoke test of www/ with the CSP
+```
+For the next upload, bump `versionCode` and `versionName` in `android/app/build.gradle` and `VERSION` in `scripts/prepare-www.js` and `scripts/build-release.sh`.
