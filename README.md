@@ -1,0 +1,37 @@
+# BakedBar: Build Generator
+
+**Unofficial fan-made Android app** that generates complete party builds (skill bars, attributes, gear suggestions, and template codes) offline.
+
+## Features
+- Generates full parties (4/6/8 or custom) with skill bars, attributes, gear, and template codes.
+- Team Needs: exact counts for healers, protectors, energy support, hex/condition removal, etc.
+- Lock skills or builds, re-roll, customize any slot.
+- Favorites and History stored on-device.
+- Fully offline. No accounts, ads, analytics, or data collection.
+- Export/Import Favorites; Save/Share .txt or .zip template files.
+
+## How to Use
+1. Pick party size and set professions (or Randomize All Professions).
+2. Optionally set Team Needs (healers, protectors, etc.).
+3. Press **Generate**.
+4. Review results in Team, Build Cards, Skills, Favorites, or History tabs.
+5. Copy template codes or Save builds to load in-game.
+6. Favorite teams or clear History as needed.
+
+Full in-app guide covers settings, skill locking, analysis, and more.
+
+## Privacy Policy
+The app collects no personal or usage data. Everything stays on your device.
+
+**Privacy policy (required for Play Console):**  
+https://raw.githubusercontent.com/H4V0K801/BakedBar-Build-Generator/main/privacy-policy.html
+
+Also available in-app and at [privacy-policy.html](privacy-policy.html).
+
+## Disclaimer
+BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, sponsored, or approved by ArenaNet, LLC or NCSOFT Corporation.
+
+© ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.
+
+## Contact
+alphametagamma420@gmail.com
