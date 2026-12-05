@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only app-specific folders are shareable: the saved-builds folder in the app's external files dir
+     (Filesystem Directory.External, used by native.js) and the app's cache dirs. No shared storage. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path name="saved_builds" path="BakedBar Builds/" />
+    <external-cache-path name="external_cache" path="." />
+    <cache-path name="cache" path="." />
+</paths>

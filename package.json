@@ -1,0 +1,22 @@
+{
+  "name": "bakedbar",
+  "version": "420.69.42",
+  "private": true,
+  "description": "BakedBar: Build Generator (Capacitor Android wrapper)",
+  "scripts": {
+    "prepare-www": "node scripts/prepare-www.js",
+    "sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/clipboard": "^8.0.1",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/share": "^8.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
+    "playwright": "^1.65.1"
+  }
+}

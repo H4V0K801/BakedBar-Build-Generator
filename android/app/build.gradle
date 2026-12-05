@@ -1,0 +1,86 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.bakedbar.buildgen"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.bakedbar.buildgen"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 4206942
+        versionName "420.69.42"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // Upload-key signing. Values come from environment variables set by scripts/build-release.sh
+    // (read from /workspace/gwsb/keys/KEYSTORE_INFO.txt); nothing secret is stored in the project.
+    signingConfigs {
+        upload {
+            def sf = System.getenv('BAKEDBAR_STORE_FILE')
+            if (sf) {
+                storeFile file(sf)
+                storePassword System.getenv('BAKEDBAR_STORE_PASSWORD')
+                keyAlias System.getenv('BAKEDBAR_KEY_ALIAS')
+                keyPassword System.getenv('BAKEDBAR_KEY_PASSWORD')
+                storeType 'pkcs12'
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            debuggable false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (System.getenv('BAKEDBAR_STORE_FILE')) {
+                signingConfig signingConfigs.upload
+            }
+        }
+    }
+    packaging {
+        resources {
+            // kotlinx-coroutines debug agent data and other non-runtime metadata
+            excludes += ['DebugProbesKt.bin', 'org/apache/cordova/allowlist/**', 'META-INF/*.kotlin_module', 'META-INF/*.version', 'kotlin-tooling-metadata.json']
+        }
+    }
+    bundle {
+        language { enableSplit = true }
+        density { enableSplit = true }
+        abi { enableSplit = true }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    // Optional tip jar (TipJarPlugin). Adds the com.android.vending.BILLING permission via its manifest.
+    implementation "com.android.billingclient:billing:9.1.0"
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

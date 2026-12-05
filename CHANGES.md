@@ -1,3 +1,42 @@
+# BakedBar 420.69.42: smarter bars and honest scoring
+
+versionCode 4206942 / versionName 420.69.42. Built on top of 420.69.41 (tip jar, feedback, phone fixes), which is all still here.
+
+**Build:** `scripts/build-release.sh` now also runs `scripts/patch-generator.js` after `patch-www.js`. The `www/` in this project is already patched, so both scripts say there's nothing to do. No native code, permissions or Play settings changed.
+
+| Change | Where |
+|---|---|
+| **Synergy tags for every skill.** All 1,320 skills were read and tagged by what they do (about 90 functions such as hex removal, energy gain, knockdown, condition spread), what they need set up (a hexed foe, an enchantment on you, a knocked-down target...), what they set up for other skills, their drawbacks, how heroes handle them, a style, a one-line tip, and a 1 to 5 strength rating that ignores popularity. | `www/data/tags.js` |
+| **New scoring.** A bar's score now comes from measurable things (role fit, attribute focus, energy, strength of its skills, setups that feed payoffs, payoffs with no setup, a shared style...). Weights were fitted so 851 community-proven bars beat random, same-line and damaged bars. Held-out accuracy against damaged versions of proven bars went from 67 to 78% (old scorer) to 89 to 98%. Popularity is not part of the score, so a strong skill nobody runs scores as well as a meta one. | `www/engine.js` (`barFeatures`, `evaluateBar`) |
+| **Generator picks better skills.** Stronger skills are tried more often, strong skills that proven builds overlook get an extra look, most bars get a style (conditions, interrupts, spirits, shouts...) the generator leans into, and skills that set each other up are paired. The score still decides what's kept. | `www/engine.js` (`skillWeight`, `pickTheme`) |
+| **Polish pass.** After the search, each member tries a few single-skill changes and keeps one only if the whole team scores higher. | `www/engine.js` (`generatePartyGA`) |
+| **Faster.** Weapon and attribute-scaling lookups are cached; a full party takes about 30% less time than 420.69.41 even with the extra work. | `www/engine.js` |
+| **Play guide.** Each bar's guide names its style, explains the elite in plain words, and names a setup and payoff pair to use in order ("Set up Signet of Disruption with Panic."). | `www/engine.js` (`playGuide`) |
+| **Skill tooltips** show the skill's tip and its strength (1 to 5 stars). | `www/app.js` |
+| **Issue notes** now say which skill has nothing setting it up, and flag bars with two or more weak skills. | `www/engine.js` |
+
+**Measured (20 random parties, 160 bars, same settings):** average bar score 6.4 with the 420.69.41 generator, 8.1 now (new scale). Average skill strength 2.6 to 3.0 out of 5. 16.5% of picked skills are rated 3+ but never appear in the 851 community bars (9.8% before). Two Generates with the same professions still share only about 5% of their skills.
+
+# BakedBar 420.69.41: tip jar, feedback, phone fixes
+
+versionCode 4206941 / versionName 420.69.41. Built on top of 420.69.40; everything below 420.69.40's heading still applies.
+
+**Build:** `scripts/build-release.sh` now runs `scripts/patch-www.js` after `prepare-www.js`. If the original GWBGE source isn't on the machine, it keeps the `www/` in this project (already patched) instead of failing. The patch script refuses to patch twice.
+
+| Change | Where |
+|---|---|
+| Optional tip jar through Google Play Billing 9.1.0: Soda $1 (`tip_small`), Soda + Hotdog $3 (`tip_medium`), Soda + Hotdog + Chips $5 (`tip_large`), and **Custom** (= `tip_small` with multi-quantity on, so the buyer picks how many sodas). Each button has its own icons, drawn for BakedBar as inline SVG. Titles shown are the ones set in Play Console. Tips are consumable, unlock nothing, and are consumed on purchase and at startup. Prices come from Play, so they show in the buyer's currency. | `android/.../TipJarPlugin.java` (local Capacitor plugin, registered in `MainActivity`), `web-overlay/tipjar.js`, About → Support BakedBar |
+| **Give feedback** button: email to the support address with "bug, feature request or suggestion", app version and Android version/model prefilled. | About → Support BakedBar |
+| Footer "Support" mailto link is now **Tip Jar & Feedback**, which opens that section. | index.html |
+| Phones: after Generate, the page scrolls to the results (they were ~3,500 px below the setup list). Only when the results are off-screen; respects reduced motion. | app.js |
+| Removed Windows-app leftovers (Favorites empty state, guide: wide-screen layout, Ctrl shortcuts, Save location). | app.js, index.html |
+| Damage Mix: the "Met" badge and the count no longer run together ("Met4"). | styles.css |
+| Privacy policy: new Optional tips and Feedback sections; Permissions now mention the billing permission. Effective Dec 5, 2026. | web-overlay/privacy.template.html → www/privacy.html, store-listing/privacy-policy.html |
+
+**Permissions:** the merged manifest now has `com.android.vending.BILLING` (from the Play Billing Library).
+
+**Not verified here:** the Android build itself (no Android SDK in this environment) and real purchases. Web changes were checked in a phone-sized Chromium with a mocked TipJar plugin: 0 console errors. Test the tip jar with a license tester account in closed testing before release.
+
 # BakedBar 420.69.40: Play build, rebrand and audit fixes
 
 Built Nov 25, 2026 (MST) from the GWBGE 420.69.39 web app (`gwbge-apk/src/assets/public`, unchanged) in a fresh Capacitor 8.6.3 Android project. The originals were not modified.

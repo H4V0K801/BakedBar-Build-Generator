@@ -38,3 +38,12 @@ https://h4v0k801.github.io/BakedBar-Build-Generator/ (served from `docs/` by Git
 
 ## Contact
 alphametagamma420@gmail.com
+
+## Building the app
+This repository holds the full Android project (Capacitor 8). The web app is in `www/` and is already patched for the current version, so the original GWBGE source isn't needed.
+
+- `BUILD-INSTRUCTIONS.md`: step-by-step signed AAB build (needs Node 20+, JDK 21, Android SDK 36 and the private upload key, which is never stored in this repository).
+- `CHANGES.md`: what changed in each version.
+- `scripts/build-release.sh`: prepare → patch → `cap sync` → signed `bundleRelease` → universal APK.
+- `scripts/patch-generator.js` and `web-overlay/generator/`: the 420.69.42 bar generator, scoring and skill tags.
+- `tests-smoke/smoke.js`: headless Chromium smoke test of `www/`.

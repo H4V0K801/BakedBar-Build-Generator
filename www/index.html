@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'">
+<title>BakedBar: Build Generator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" type="image/png" sizes="32x32" href="app-icons/favicon-32-dark.png" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" sizes="32x32" href="app-icons/favicon-32-light.png" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/png" sizes="32x32" href="app-icons/favicon-32-light.png">
+<link rel="icon" type="image/png" sizes="192x192" href="app-icons/favicon-192-dark.png" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" sizes="192x192" href="app-icons/favicon-192-light.png" media="(prefers-color-scheme: light)">
+<link rel="apple-touch-icon" href="app-icons/apple-touch-icon-dark.png" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="app-icons/apple-touch-icon.png" media="(prefers-color-scheme: light)">
+<link rel="apple-touch-icon" href="app-icons/apple-touch-icon.png">
+</head>
+<body>
+<header>
+  <div class="header-row">
+    <div>
+      <h1>BakedBar</h1>
+      <p class="tagline">Build Generator</p>
+      <p class="sub">Original builds from skill data and mechanics. Every bar comes with a template code you can load in game.</p>
+    </div>
+    <button id="howTo" type="button" class="howto" title="How to Use: every setting, option and button explained">How to Use</button>
+  </div>
+</header>
+<section id="setup" class="panel">
+  <div class="setup-toolbar">
+    <button type="button" id="toggleSidebar" title="Hide or show the setup sidebar">Hide Setup</button>
+    <button type="button" id="resetLayout" title="Restore the default pane size, section order, zoom and columns">Reset Layout</button>
+  </div>
+  <div id="setupSections">
+    <section class="setup-sec" data-section="party-size">
+      <div class="setup-sec-head" tabindex="0">
+        <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+        <h3>Party Size</h3>
+        <button type="button" class="sec-fold" aria-expanded="true" title="Collapse this section" aria-label="Collapse this section">▾</button>
+      </div>
+      <div class="setup-sec-body">
+  <div class="row">
+    <span class="lbl">Party size</span>
+    <div id="sizes" class="seg">
+      <button data-size="4">4</button><button data-size="6">6</button><button data-size="8">8</button>
+    </div>
+    <label class="inline">Custom <input id="customSize" type="number" min="1" max="8" value="8"></label>
+  </div>
+      </div>
+    </section>
+  <details id="partySetup" class="party-setup setup-sec" data-section="party-members" open>
+    <summary>Party setup <span id="setupSummary" class="setup-sum"></span></summary>
+    <div class="setup-sec-head" tabindex="0">
+      <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+      <h3>Party Members</h3>
+      <button type="button" class="sec-fold" aria-expanded="true" title="Collapse this section" aria-label="Collapse this section">▾</button>
+    </div>
+    <div class="setup-sec-body">
+    <div class="row slot-acts"><button id="randomAll" type="button" title="Set every party member that is not build-locked to Random primary, secondary and main attribute. Random draws keep all party rules.">Randomize All Professions</button></div>
+    <div id="slots" class="slots"></div>
+    </div>
+    <section class="setup-sec" data-section="options">
+      <div class="setup-sec-head" tabindex="0">
+        <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+        <h3>Options</h3>
+        <button type="button" class="sec-fold" aria-expanded="true" title="Collapse this section" aria-label="Collapse this section">▾</button>
+      </div>
+      <div class="setup-sec-body">
+    <div class="row settings">
+      <label class="chk"><input type="checkbox" id="secMod" checked> Weapon handle: +5 to the secondary profession's primary attribute</label>
+      <label class="chk"><input type="checkbox" id="heroLimits"> Real hero names</label>
+      <label class="chk"><input type="checkbox" id="pets"> Ranger pets (allow pet skills; a pet bar gets Charm Animal or Comfort Animal)</label>
+      <label class="chk"><input type="checkbox" id="pinHeroOrder"> Keep my hero order (do not sort heroes front to back after Generate)</label>
+    </div>
+    <div class="row settings">
+      <label class="inline" title="Classic keeps Survivor for physical and minion builds and Radiant for the rest">Insignias
+        <select id="insignias"><option value="classic" selected>Classic (Survivor / Radiant)</option><option value="role">By role and profession</option></select></label>
+    </div>
+      </div>
+    </section>
+    <section class="setup-sec" data-section="team-needs">
+      <div class="setup-sec-head" tabindex="0">
+        <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+        <h3>Team Needs</h3>
+        <button type="button" class="sec-fold" aria-expanded="true" title="Collapse this section" aria-label="Collapse this section">▾</button>
+      </div>
+      <div class="setup-sec-body">
+    <div id="teamNeeds" class="team-needs">
+      <h3>Team Needs</h3>
+<div class="chips" id="needPresets">
+        <button type="button" data-preset="Balanced Hero Team" class="on">Balanced Hero Team</button>
+        <button type="button" data-preset="Discordway">Discordway</button>
+        <button type="button" data-preset="Hex Pressure">Hex Pressure</button>
+        <button type="button" data-preset="Physical Frontline">Physical Frontline</button>
+        <button type="button" data-preset="Tanky Protection">Tanky Protection</button>
+        <button type="button" id="needPresetMore">More</button>
+        <button type="button" data-preset="Custom">Custom</button>
+      </div>
+      <p class="need-help" id="needHelp">A general hero team. Always: Soul Twisting Prot and a Mesmer (Visions of Regret or Energy Surge). Larger parties add Blood is Power, a healer (Unyielding Aura Monk or SoS Resto) and a Signet of Spirits support, plus two open slots for your damage mix. In a 4-member party the third seat is a Signet of Spirits support. Each Generate draws the flexible seats and the flexible skills inside each bar anew.</p>
+      <div class="reqs" id="needReqs"></div>
+      <div class="mix" id="needMix"></div>
+      <details class="adv-needs" id="needAdvanced"><summary>Advanced Needs</summary><div class="reqs" id="needAdvReqs"></div></details>
+      <div class="need-toggles">
+        <button type="button" id="heroAI" class="on" aria-pressed="true">Hero-AI-Friendly</button>
+        <button type="button" id="favorAoe" class="on" aria-pressed="true">Favor AoE</button>
+      </div>
+      <p class="need-help" id="needMetLine" hidden></p>
+    </div>
+    <div hidden>
+      <input id="minHealers" type="number" min="0" max="8" value="1">
+      <input id="minProtectors" type="number" min="0" max="8" value="1">
+      <input id="minCond" type="number" min="0" max="16" value="2">
+      <input id="minRes" type="number" min="0" max="8" value="0">
+      <input id="minMMs" type="number" min="0" max="4" value="1">
+    </div>
+
+      </div>
+    </section>
+  </details>
+  </div>
+</section>
+<div id="splitter" class="splitter" role="separator" aria-orientation="vertical" aria-valuemin="280" aria-valuemax="1200" aria-valuenow="400" aria-controls="setup" aria-label="Resize the setup sidebar" tabindex="0"></div>
+<div class="row go-row" id="goRow">
+  <button id="generate" class="primary">Generate</button>
+  <button id="gaCancel" type="button" class="ga-cancel" hidden>Cancel</button>
+  <span id="status" class="status"></span>
+  <div class="ga-progress" id="gaProgress" hidden>
+    <div class="ga-bar" aria-hidden="true"><div class="ga-bar-fill" id="gaBarFill"></div></div>
+    <span id="gaProgressText">0%</span>
+  </div>
+  <button id="resetSettings" type="button" class="reset-settings" title="Reset all generation settings and clear locks">↺ Reset</button>
+</div>
+<div class="col-results">
+<div class="viewbar">
+  <nav class="tabs"><button data-view="team" class="on"><span class="tab-full">Team</span><span class="tab-short">Team</span></button><button data-view="cards"><span class="tab-full">Build Cards</span><span class="tab-short">Cards</span></button><button data-view="skills"><span class="tab-full">Skills</span><span class="tab-short">Skills</span></button><button data-view="favorites"><span class="tab-full">Favorites</span><span class="tab-short">Favs</span></button><button data-view="history"><span class="tab-full">History</span><span class="tab-short">History</span></button></nav>
+  <div class="colswitch seg" title="Build card columns"><span class="lbl">Columns</span><button data-cols="auto" class="on">Auto</button><button data-cols="1">1</button><button data-cols="2">2</button><button data-cols="3">3</button></div>
+  <div class="zoomswitch" title="Text size of the setup sidebar and the cards (90% to 150%)"><span class="lbl">Text Size</span><button type="button" id="zoomOut" title="Smaller text (Ctrl+-)" aria-label="Smaller text">−</button><span id="zoomVal">100%</span><button type="button" id="zoomIn" title="Larger text (Ctrl+=)" aria-label="Larger text">+</button><button type="button" id="zoomReset" title="Reset text size to 100% (Ctrl+0)">Reset Size</button></div>
+  <div class="view-acts">
+  <button class="copyAll" type="button" title="Copy every template code, one per line, each prefixed with a member label">Copy All Codes</button></div>
+  <p class="need-help need-met-pin" id="needMetPin" hidden></p>
+  <button class="saveAll cards-only" title="Download all builds as skill template files (one zip; unzip into the game's Templates\Skills folder in Documents)">Save All Builds</button>
+</div>
+<main>
+  <section id="team" class="team"></section>
+  <section id="cards" class="cards hidden"></section>
+  <section id="skillsPane" class="skills-pane hidden"></section>
+  <section id="favorites" class="lib hidden"></section>
+  <section id="history" class="lib hidden"></section>
+  <section id="analysis" class="panel analysis"></section>
+</main>
+</div>
+<footer>
+  <div>Template codes store spent attribute ranks only. Rune and headgear bonuses and the weapon-handle +5 are shown on the card but are not in the code.</div>
+  <div class="footer-links">
+    <button type="button" id="aboutBtn">About</button>
+    <button type="button" id="privacyBtn">Privacy Policy</button>
+    <button type="button" id="supportBtn">Tip Jar &amp; Feedback</button>
+    <span class="version">v420.69.42</span>
+  </div>
+  <p class="unofficial">BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, sponsored, or approved by ArenaNet, LLC or NCSOFT Corporation.</p>
+  <p class="legal-notice">© ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.</p>
+</footer>
+<div id="guide" class="guide" role="dialog" aria-modal="true" aria-labelledby="guideTitle" hidden>
+  <div class="guide-panel">
+    <div class="guide-head"><h2 id="guideTitle">How to Use</h2><button type="button" class="guide-close" aria-label="Close the guide">✕ Close</button></div>
+    <div class="guide-body">
+      <p class="guide-lead">This app builds a party for you: one skill bar for each party member, with attribute points, gear and a template code you can load in the game. Everything works offline and stays on this device.</p>
+      <nav class="guide-toc" aria-label="Contents"><b>Contents</b><ol>
+        <li><a href="#g-start">Quick start</a></li>
+        <li><a href="#g-party">Party size and party members</a></li>
+        <li><a href="#g-setup">Each party member's box (professions, main attribute, 🎲, 🔒)</a></li>
+        <li><a href="#g-settings">Settings</a></li>
+        <li><a href="#g-mins">Team Needs</a></li>
+        <li><a href="#g-generate">Generate and Re-roll</a></li>
+        <li><a href="#g-views">Team, Build cards and the analysis</a></li>
+        <li><a href="#g-layout">The desktop layout (panes, drag and drop, text size)</a></li>
+        <li><a href="#g-info">Skill info (tap, hold or click a skill)</a></li>
+        <li><a href="#g-elite">Changing a Skill (Customize)</a></li>
+        <li><a href="#g-locks">Skill locks and build locks</a></li>
+        <li><a href="#g-rules">Rules the app always follows, and warnings</a></li>
+        <li><a href="#g-save">Copy, Save, Share and installing templates</a></li>
+        <li><a href="#g-lib">Favorites and History</a></li>
+        <li><a href="#g-footer">Privacy, Support and version</a></li>
+        <li><a href="#g-words">Words and short forms used in the app</a></li>
+      </ol></nav>
+
+      <section id="g-start"><h3>1. Quick start</h3>
+        <ol><li>Pick a <b>Party size</b>.</li><li>In <b>Party setup</b>, choose professions for each party member, or press <b>Randomize All Professions</b>.</li><li>Press <b>Generate</b>.</li><li>Look through the <b>Team</b> view and the <b>Build Cards</b>. Lock what you like and re-roll the rest.</li><li>Press <b>Copy</b> or <b>Save</b> to take a build into the game.</li></ol>
+        <p>The app remembers your last party, its locks and your settings, and brings them back the next time you open it ("Restored the last party and its locks"). Settings are saved even before the first Generate. <b>Reset</b> puts every generation setting back to its default and clears all locks; the party on screen stays until you press Generate again.</p></section>
+
+      <section id="g-party"><h3>2. Party size and party members</h3>
+        <p><b>Party size</b>: tap <b>4</b>, <b>6</b> or <b>8</b>, or type any number from 1 to 8 in <b>Custom</b>.</p>
+        <p>Every build belongs to a <b>party member</b>. <b>Party member 1 is you, the player.</b> <b>Party members 2–8 are heroes</b> (the computer-controlled companions). Each party member has an <b>Allow PvE skills</b> checkbox (on by default for the player, off for heroes). Turn it off on the player if you do not want PvE-only skills there. Every party member has a <b>Role</b> picker (Any, or a specific role).</p></section>
+
+      <section id="g-setup"><h3>3. Each party member's box</h3>
+        <p>Open <b>Party setup</b> to see one box per party member. On a phone the section folds up; tap its title to open or close it. The line next to the title is a short summary of the current choices.</p>
+        <ul>
+          <li><b>Primary</b>: the main profession. Its attributes can get runes and a headpiece bonus.</li>
+          <li><b>Secondary</b>: the second profession, or <b>None</b>. You may use its skills and most of its attributes.</li>
+          <li><b>Random</b>: choose Random for the primary or secondary and the app draws a profession on every Generate. If you set a Healer (or other role) count, that count is exact and the app will not add an extra one on top. If you leave a count at 0 (off), a healer may still appear naturally.</li>
+          <li><b>Main attribute</b>: the attribute this build should centre on. The app puts the most points there and picks many skills from it. <b>Random</b> lets the app decide.</li>
+          <li><b>🎲 (dice)</b>: rolls a new primary, secondary and main attribute for just this party member, using the same rules as Random. Other members are not touched.</li>
+          <li><b>🔒 (profession lock)</b>: keeps this member's professions and main attribute when you press <b>Randomize All Professions</b> or when Generate draws Random professions. While it is on, the member's Primary, Secondary and Main attribute and its 🎲 are greyed out. Tap 🔒 again to unlock. This lock is separate from skill locks and build locks.</li>
+          <li><b>Role</b>: <b>Random</b> (default) lets the generator decide, or pick <b>Melee Physical</b> (melee weapon attacks), <b>Ranged Physical</b> (bow or spear attacks), <b>Caster Damage</b>, <b>Control</b>, <b>Utility</b>, <b>Protector</b> or <b>Healer</b>. Generate and that member's Re-roll try to honour the choice (best effort if the professions cannot support it; locks are never dropped). The role stays with the hero when the party is sorted. Primary, Secondary, Role and Main attribute picks apply to the next Generate only; afterwards they go back to Random (skill locks, the build lock and the profession lock stay). Team Need counts go back to 0 and the team style to Custom after every Generate.</li>
+          <li><b>Allow PvE skills</b>: off by default on heroes, on by default on the player. Turn it on to let that member use PvE-only skills (at most 3 on a bar). Turn it off on the player to keep PvE-only skills off that bar too. A hero with the box off never receives a PvE-only skill (unless you locked one).</li>
+        </ul>
+        <p><b>Randomize All Professions</b> sets every party member to Random primary, secondary and main attribute, except members whose build is locked or whose 🔒 is on.</p></section>
+
+      <section id="g-settings"><h3>4. Settings</h3>
+        <dl>
+          <dt>Weapon handle: +5 to the secondary profession's primary attribute</dt><dd>On (default): each build carries an "of the &lt;Profession&gt;" weapon handle that gives +5 to the secondary profession's primary attribute (for example Fast Casting for a Mesmer secondary), so skills from that attribute can be used. Off: those skills are left out, because you cannot put points into another profession's primary attribute.</dd>
+          <dt>Real hero names</dt><dd>On: party members 2–8 get real hero names (each unique hero only once, while a fitting one is free; any profession can still repeat). Razah can stand in when a profession has no unused unique hero left. Off: they are just called heroes.</dd>
+          <dt>Ranger pets</dt><dd>On: pet skills are allowed, and a bar with pet skills always gets Charm Animal or Comfort Animal. Off: no pet skills. Beast Mastery nature rituals (Edge of Extinction, Energizing Wind, Predatory Season, Symbiosis, Lacerate) can still appear with pets off, because they are spirits, not pet skills.</dd>
+          <dt>Keep my hero order</dt><dd>On: heroes stay in the order you set (including drag-to-reorder). Off: after Generate, heroes are sorted front to back and the status line says so. Re-rolls never restack the party.</dd>
+          <dt>Insignias</dt><dd>Which armour insignias the build card suggests. <b>Classic</b>: Survivor for physical and minion builds, Radiant for the rest. <b>By role and profession</b>: an insignia chosen for the build's role.</dd>
+        </dl></section>
+
+      <section id="g-mins"><h3>5. Team Needs</h3>
+        <p>Team Needs is how you shape the party. Pick a preset or set the counts yourself. <b>0 means off</b> for that row. After Generate, each row shows <b>Met</b> or <b>Not Met</b>.</p>
+        <ul>
+          <li><b>Presets</b>: <b>Balanced Hero Team</b> (the default), <b>Discordway</b>, <b>Hex Pressure</b>, <b>Physical Frontline</b>, <b>Tanky Protection</b>, and <b>Custom</b>. Press <b>More</b> for Mesmerway, SoS Spirit Rush, Smiteway, Dervish Mysticway, Monk Heavy Defense, Patchwork Hexway, Dual Gust, Dual Mesmer Strike, Disenchant Strike, Keystone Discordway, Dual Melee Support, Gust Smite Support, Minion Bombers and Frontline Balanced. A preset puts its hero builds on slots 2–8 (slot 1 stays the player). The builds that define the team are always there; the other seats and some skills inside each build change with every Generate, so pressing Generate again gives a different version of the same team. Locked builds stay as they are. Changing a count yourself switches the preset to Custom.</li>
+          <li><b>Healers</b> and <b>Protectors</b>: when you set a count, it is the exact number of backline Mo/x Monks (Healing Prayers healers / Protection Prayers protectors). Other bars that bring heals or prots keep their own role tag, never Healer or Protector. <b>0 means off</b>.</li>
+          <li><b>Condition Removal</b> and <b>Hex Removal</b>: at least this many matching skills across the party.</li>
+          <li><b>Damage Mix</b>: how many members should bring physical damage, caster damage, conditions, spirits, or minions.</li>
+          <li><b>Advanced Needs</b> (tap to open): Interrupts, Snares, Speed, Energy, and Enchantment Removal.</li>
+          <li><b>Hero-AI-Friendly</b>: on hero slots (not the player), the generator skips dagger attack-chain skills (Lead, Off-hand, Dual) and Flash enchantments, which hero AI plays poorly. Assassins can still appear and keep Assassin skills (shadow steps, hexes, signets); they just will not get those hero-unfriendly chains. Turning it on or off changes the search, so every bar can come out different, not only the Assassin. Locked skills are kept. This does affect how bars are built and scored.</li>
+          <li><b>Favor AoE</b>: a light nudge toward area-of-effect damage skills when they fit the role. It trades away a little bar quality for more AoE, so turn it off if you want the strongest single-target bars. Same-seed on vs off will differ, and every bar can change.</li>
+        </ul>
+        <p>If a need cannot be met, the party is still made and the status line says which minimum was missed.</p></section>
+
+      <section id="g-generate"><h3>6. Generate and Re-roll</h3>
+        <p><b>Generate</b> makes a new party every time you press it, using your setup, settings and locks. A genetic search evolves the whole party together, then scores each build from 1 (bad) to 10 (good). The team score is the sum of those build scores plus up to 20 points for party coverage, so the maximum is N×10+20 (for example 100 for 8 members, or 80 for 6). A progress bar and a <b>Cancel</b> button appear while it runs. <b>Cancel</b> keeps the best party found so far, or the previous party if nothing is ready yet. The Generate button stays at the bottom of the screen while you scroll, including on a phone, a Fold cover or inner screen, and the desktop app. Members with a locked build stay exactly as they are. The status line next to it shows how long it took and any warnings.</p>
+        <p><b>Re-roll</b> on a build card sits in the header, immediately left of <b>Copy</b>. It makes a new build for just that party member and keeps everyone else. Skill locks on that member are kept. It is greyed out while the build is locked.</p>
+        <p>On the Team view, each member row has <b>Re-roll</b> immediately left of <b>Copy</b>. It re-rolls only that party member and leaves the other seven bars, order and settings alone. Skill locks on that member are kept. It is greyed out while the build is locked. Use <b>Generate</b> to make a new party.</p></section>
+
+      <section id="g-views"><h3>7. Team, Build cards and the analysis</h3>
+        <p>The tabs above the results switch between <b>Team</b>, <b>Build Cards</b>, <b>Skills</b>, <b>Favorites</b> and <b>History</b>.</p>
+        <ul>
+          <li><b>Team</b>: one row per party member with professions, role, the 8 skills and the template code, plus <b>Re-roll</b>, <b>Copy</b>, <b>Save</b> and <b>Lock</b>. Heroes (members 2–8) are ordered front to back: the frontline (Warrior, Dervish, Assassin and Paragon primaries, equal to each other, with heroes of the same primary kept together), then Ranged Physical, Caster Damage (minion masters with them), Control, Utility, Protection, and Healer last. Inside the other lines, heroes follow profession order. Hand-picked slots stay where you put them. Party member 1, the player, always stays first. Tap a row (not a button or a skill) to open that member's build card. The chips at the top count healers, protectors and other roles, and skills for condition removal, hex removal, interrupts and energy. The team header shows a team score, and <b>★ Favorite Team</b> and <b>Save All Builds</b>.</li>
+          <li><b>Build Cards</b>: the full build for each party member: attribute points (base, bonus from runes and headpiece, total), the skill bar with named skill costs, a short play guide, headgear, runes, insignias, weapon, weapon handle, health and energy notes, what the build is for, and a build score. <b>Columns</b> (Auto, 1, 2, 3) sets how many cards sit side by side.</li>
+          <li><b>Skills</b>: search and filter the skill list. Paste a template code and press <b>Import And Lock</b> to lock those skills onto a party member. Generate then refines that bar around the locked skills and rolls the rest of the party around them.</li>
+          <li><b>Analysis</b> (below the results): party minimums, which members cover each role, team needs, gaps (things nobody brings) and synergies or conflicts between members. Tap a synergy to read why.</li>
+        </ul></section>
+
+            <section id="g-layout"><h3>The desktop layout (panes, drag and drop, text size)</h3>
+        <p>On a wide screen, such as a tablet or an unfolded phone, the setup list sits in a sidebar on the left and the team and build cards fill the rest. Drag the bar between them to resize the sidebar, or press <b>Hide Setup</b> to collapse it and <b>Show Setup</b> to bring it back. Party member boxes move to one or two per row as the sidebar grows, so the profession lists are not cut off.</p>
+        <p>Drag a section heading (Party Size, Party Members, Options or Team Needs) to change the order, or press the arrow on that heading to collapse it. On a tablet, use the dotted handle or hold the heading briefly, then drag.</p>
+        <p>On the <b>Team</b> view, use <b>Up</b> and <b>Down</b> on hero rows (party members 2 and up) to change that hero's place. Member 1, the player, stays first and cannot be moved. Settings and locks move with the member. After you reorder, Generate keeps your order; cards and Copy All follow it. Re-roll still changes only that one member. There is no drag reorder on the phone, and Build Cards have no reorder handle. Press <b>Expand</b> on a card to read it in a larger view; <b>Close</b> or Escape leaves it.</p>
+        <p>Use <b>Text Size</b> (90% to 150%) to zoom the sidebar and the cards. With a keyboard attached, Ctrl+= makes the text larger, Ctrl+- makes it smaller, and Ctrl+0 returns to 100%. <b>Reset Layout</b> restores the default pane size, section order, text size, columns, and the automatic hero-profession order.</p></section>
+
+<section id="g-info"><h3>8. Skill info</h3>
+        <p><b>Phone or tablet</b>: tap a skill (or press and hold, then let go) to open its info box: name, Elite or PvE badge, attribute and rank, energy, cast and recharge time, what it does at this build's rank, and its roles. Tap anywhere else or scroll to close it. <b>Double-tap</b> a skill to lock it instead.</p>
+        <p><b>Computer</b>: point at a skill to see its info box. Click once to keep it open, double-click (or right-click) to lock the skill. Keyboard: Enter, Space or L locks the focused skill.</p></section>
+
+      <section id="g-elite"><h3>9. Changing a skill (Customize)</h3>
+        <p>Every bar has one elite skill (gold border). Its info box has a <b>Customize Elite</b> button. A regular (non-elite) skill's info box has a <b>Customize</b> button that works the same way for that slot.</p>
+        <ol><li>Open the skill's info box (tap it, or click it on a computer; on a phone, a long-press also opens it) and press <b>Customize Elite</b> or <b>Customize</b>.</li>
+          <li>A list opens with every valid skill this party member can use in that slot, from the primary and the secondary profession, under a heading for each attribute (plus "No attribute"). For a regular skill, the list is non-elite only and omits skills already on the bar. The current skill is marked <b>current</b>. The list scrolls.</li>
+          <li>Pick one. It takes the old skill's place; the other 7 skills stay. Attribute points are worked out again, the template code, role, play guide and scores are updated, and the new skill is <b>locked</b>, so Re-roll keeps it.</li></ol>
+        <p>The list follows the usual rules: PvE-only skills only for party member 1, or for a hero whose <b>Allow PvE skills</b> box is on, and pet skills only with Ranger pets on. If the box's Main attribute is set and you choose a skill from a different attribute, it is marked "not &lt;attribute&gt;" in the list; you can still pick it. The skill is locked and stays, and its attribute gets ranks so it works. Close the list with ✕, by tapping outside it, or with Escape. A locked build must be unlocked before a skill can be changed.</p></section>
+
+      <section id="g-locks"><h3>10. Skill locks and build locks</h3>
+        <ul>
+          <li><b>Skill lock</b>: double-tap (or double-click) a skill. A padlock appears on it and it stays in that slot on every Generate and Re-roll. Do it again to unlock. You can lock an elite from a different attribute than the Main attribute (for example Unyielding Aura on a Healing Prayers Monk); generation never drops the lock or fails because of it. If a skill cannot be locked (for example a second elite, or a skill from another profession), the status line says why.</li>
+          <li><b>Build lock</b>: the <b>Lock</b> button on a team row or build card freezes the whole build: all 8 skills, attributes and gear. Generate and Re-roll leave it alone. Pressing it again unlocks the build and also clears that member's skill locks.</li>
+          <li><b>🔒 profession lock</b> (in the party member's box) only keeps professions and main attribute; see section 3.</li>
+        </ul></section>
+
+      <section id="g-rules"><h3>11. Rules the app always follows, and warnings</h3>
+        <ul>
+          <li><b>One elite</b> per bar, and only skills from the member's two professions (plus skills any profession can use).</li>
+          <li><b>PvE-only skills</b> (skills that work only outside player-versus-player) on party member 1, the player, and on any hero whose <b>Allow PvE skills</b> box is on, and at most 3 of them.</li>
+          <li><b>A healer</b>: every party of 2 or more has a member who can heal (a Monk or Ritualist as primary or secondary). Random draws make sure of this.</li>
+          <li><b>The party is built as a whole.</b> Generate evolves all members together so the team covers healing, energy support, protection, damage, hex and condition removal, and control, along with your Team Needs. Each card's role label describes what that bar's skills actually do, rather than a role chosen before the bar was built. Locked builds and changed elites are also labelled by what their skills do.</li>
+          <li>Attribute points never go over 200 or rank 12, and no points go into the secondary profession's primary attribute.</li>
+        </ul>
+        <p>When something breaks a rule (for example an old saved team), the status line shows a <b>Warning</b> or <b>Rule check</b> in red, and the build card shows the rule it breaks. Notes such as energy problems appear on the card as "Notes"; "Passes the quality checks" means none were found.</p></section>
+
+      <section id="g-save"><h3>12. Copy, Save, Share and installing templates</h3>
+        <ul>
+          <li><b>Copy</b>: puts the build's template code on the clipboard, ready to paste into a message or a file. <b>Copy All Codes</b> copies every template code in the party, one per line.</li>
+          <li><b>Save</b>: saves the build as a skill template file (.txt). <b>Save All Builds</b> saves every build of the party in one .zip file.</li>
+          <li><b>Share</b>: on Android, saving also opens the system Share sheet, so you can send the file to another app, cloud drive or computer.</li>
+          <li><b>Install in the game</b>: put the .txt files (unzip the .zip first) into the game's <b>Templates\Skills</b> folder (inside its folder in <b>Documents</b>) on your computer. In the game they appear in the template list of the Skills and Attributes window, ready to load.</li>
+        </ul>
+        <p>Template codes only store the attribute points you spend. Rune and headgear bonuses and the weapon handle +5 are shown on the card but are not part of the code.</p></section>
+
+      <section id="g-lib"><h3>13. Favorites and History</h3>
+        <ul>
+          <li><b>★</b> on a build card saves that build to <b>Favorites</b>; <b>★ Favorite Team</b> saves the whole party. Press again to remove it. <b>Export Favorites</b> and <b>Import Favorites</b> copy the list as a JSON file you can move between devices.</li>
+          <li><b>History</b> keeps the last 50 generated parties. <b>Clear history</b> empties it (favorites stay).</li>
+          <li>In both lists: <b>Reopen</b> brings a build or team back with its setup and locks, <b>Copy</b> and <b>Save</b> work as above, <b>Save all</b> saves a whole team, <b>Remove</b> deletes a favorite, and <b>★ Favorite</b> in History saves that team to Favorites.</li>
+        </ul>
+        <p>Favorites, History and your last party are kept only on this device.</p></section>
+
+      <section id="g-footer"><h3>14. Privacy, Support and version</h3>
+        <p>At the bottom of the page: <b>About</b> shows the app version, credits and legal notices, <b>Privacy Policy</b> opens the privacy page (the app collects nothing and needs no account), <b>Tip Jar &amp; Feedback</b> lets you leave an optional tip through Google Play, or send feedback (bugs, feature requests, and suggestions) by email, and the version number shows which release you have.</p></section>
+
+      <section id="g-words"><h3>15. Words and short forms</h3>
+        <dl>
+          <dt>W, Mo, N, Me, E, R, A, Rt, P, D</dt><dd>Warrior, Monk, Necromancer, Mesmer, Elementalist, Ranger, Assassin, Ritualist, Paragon, Dervish. "P/E" means Paragon primary with Elementalist secondary; "x" means no secondary.</dd>
+          <dt>PvE</dt><dd>Player versus Environment: the story, missions and areas outside player-versus-player.</dd>
+          <dt>Elite</dt><dd>A powerful skill; a bar can hold only one.</dd>
+          <dt>Template code</dt><dd>The text code (like OQ…) that the game uses to load a skill bar and attribute points.</dd>
+          <dt>Party member</dt><dd>One slot in the party. Member 1 is the player, members 2–8 are heroes.</dd>
+        </dl></section>
+    </div>
+  </div>
+</div>
+<div id="aboutDlg" class="guide about" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" hidden>
+  <div class="guide-panel about-panel">
+    <div class="guide-head"><h2 id="aboutTitle">About BakedBar</h2><button type="button" class="guide-close" aria-label="Close About">✕ Close</button></div>
+    <div class="guide-body">
+      <p class="guide-lead"><b>BakedBar: Build Generator</b><br>Version 420.69.42</p>
+      <p>BakedBar generates complete party builds (one skill bar per player and hero, with attribute points, gear and a template code you can load in the game). It works fully offline, needs no account, and keeps everything on this device.</p>
+      <section id="about-unofficial"><h3>Unofficial fan project</h3>
+        <p class="unofficial">BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, sponsored, or approved by ArenaNet, LLC or NCSOFT Corporation.</p></section>
+      <section id="about-legal"><h3>Trademarks</h3>
+        <p class="legal-notice">© ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.</p></section>
+      <section id="about-credits"><h3>Credits</h3>
+        <p>Skill data and some of the party bars were compiled with help from community resources:</p>
+        <ul>
+          <li>The official game wiki (wiki.guildwars.com): wiki-contributed text is available under the GNU Free Documentation License 1.3 or later; game content remains the property of its owners.</li>
+          <li>PvXwiki (gwpvx.fandom.com): community build data, licensed CC BY-NC-SA 2.5.</li>
+          <li>gw-memorial.net: skill reference pages.</li>
+        </ul>
+        <p>Skill icons, skill names and skill descriptions are game content and belong to their owners (see Trademarks above). The build generator, its rules and scoring are original work.</p></section>
+      <section id="about-support"><h3>Support BakedBar</h3>
+        <p>BakedBar is free, with nothing locked. If it's useful to you, you can buy me a gas-station snack, or give feedback for bugs, feature requests, and suggestions.</p>
+        <div id="tipRow" class="tip-row" hidden></div>
+        <p id="tipMsg" class="tip-msg" role="status" aria-live="polite"></p>
+        <p><a id="feedbackLink" class="tip-feedback" href="mailto:alphametagamma420@gmail.com">Give feedback</a></p>
+        <p class="tip-small">Tips are handled by Google Play and don't unlock anything. Thank you!</p></section>
+      <section id="about-contact"><h3>Support and privacy</h3>
+        <p>Questions or problems: <a href="mailto:alphametagamma420@gmail.com">alphametagamma420@gmail.com</a></p>
+        <p><button type="button" id="aboutPrivacy">Privacy Policy</button></p></section>
+    </div>
+  </div>
+</div>
+<div id="cardFocus" class="card-focus" hidden role="dialog" aria-modal="true" aria-label="Expanded build card"></div>
+<script src="data/data.js"></script>
+<script src="data/tags.js"></script>
+<script src="codec.js"></script>
+<script src="engine.js"></script>
+<script src="tplzip.js"></script>
+<script src="native.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+<script src="about.js"></script>
+<script src="tipjar.js"></script>
+</body>
+</html>
