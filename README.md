@@ -34,7 +34,7 @@ BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, s
 © ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.
 
 ## Website and support
-https://h4v0k801.github.io/BakedBar-Build-Generator/ (served from `docs/` by GitHub Pages). BakedBar is free; optional donations go through Ko-fi on the website, never inside the app.
+https://h4v0k801.github.io/BakedBar-Build-Generator/ (served from `docs/` by GitHub Pages). BakedBar is free; optional tips ($1/$3/$5) go through Google Play Billing in the app's tip jar and unlock nothing.
 
 ## Contact
 alphametagamma420@gmail.com
