@@ -7,7 +7,7 @@
 - Team Needs: exact counts for healers, protectors, energy support, hex/condition removal, etc.
 - Lock skills or builds, re-roll, customize any slot.
 - Favorites and History stored on-device.
-- Fully offline. No accounts, ads, analytics, or data collection.
+- Party generation works offline. No accounts, ads, analytics, or data collection. Optional tips, if you leave one, are processed by Google Play.
 - Export/Import Favorites; Save/Share .txt or .zip template files.
 
 ## How to Use
@@ -21,10 +21,13 @@
 Full in-app guide covers settings, skill locking, analysis, and more.
 
 ## Privacy Policy
-The app collects no personal or usage data. Everything stays on your device.
+The app collects no personal or usage data. Builds and settings stay on your device. Optional tips are handled by Google Play; the developer never receives payment details.
 
 **Privacy policy (required for Play Console):**  
 https://h4v0k801.github.io/BakedBar-Build-Generator/privacy.html
+
+A plain-file copy is also at  
+https://raw.githubusercontent.com/H4V0K801/BakedBar-Build-Generator/main/privacy-policy.html
 
 Also available in-app and at [privacy-policy.html](privacy-policy.html).
 
