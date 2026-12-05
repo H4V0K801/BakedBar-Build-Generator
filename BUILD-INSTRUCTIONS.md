@@ -23,7 +23,7 @@ If you have no bundletool, run only up to the AAB: after step 3, `node scripts/p
 
 ## Checks before upload
 - versionCode 4206942, versionName 420.69.42 (must be higher than any build already uploaded to Play)
-- Merged manifest has exactly one permission: `com.android.vending.BILLING`
+- Merged manifest has exactly three permissions, all added by the Play Billing Library: `com.android.vending.BILLING`, `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` (plus AndroidX's signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`). Anything else is a mistake.
 - `capacitor.plugins.json` doesn't need to list TipJar. It's a local plugin registered in `MainActivity`.
 
 ## What's new in 420.69.42 (web code only, no new native code or permissions)

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Since 420.69.41 the merged manifest has one permission: com.android.vending.BILLING, added by the
-         Play Billing Library for the optional tip jar. Otherwise no <uses-permission> on purpose:
+    <!-- Since 420.69.41 the merged manifest has com.android.vending.BILLING, INTERNET and ACCESS_NETWORK_STATE, all added by
+         the Play Billing Library for the optional tip jar. Otherwise no <uses-permission> on purpose:
          * no INTERNET: the web app is served from the APK's assets by Capacitor's local https://localhost
            handler, and the app makes no network requests;
          * no READ/WRITE_EXTERNAL_STORAGE: saves go to the app-specific external files dir (no permission

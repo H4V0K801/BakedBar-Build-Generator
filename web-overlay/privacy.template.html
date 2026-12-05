@@ -50,7 +50,7 @@ Effective date: December 5, 2026 (applies to version 420.69.41 and later)</p>
 <p>When you tap <em>Save</em> or <em>Save All Builds</em>, the app writes a template file (.txt) or a .zip file to the app's own storage folder on your device (and, where Android allows it, a copy to your Documents folder), then opens the Android Share sheet. Nothing is sent anywhere unless you choose a destination in the Share sheet; whatever app you choose (for example email, messaging or a cloud drive) handles the file under its own privacy policy. <em>Export Favorites</em> and <em>Import Favorites</em> work the same way and only use files you choose.</p>
 
 <h2>Permissions</h2>
-<p>The only Android permission the app uses is Google Play's billing permission, which lets the optional tip jar talk to the Google Play Store app. The app does not use the internet itself and does not access your location, contacts, camera, microphone, photos or any files other than the ones it saves for you.</p>
+<p>The app requests the Android permissions <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code>, plus Google Play's billing permission. These are required only because the Google Play Billing library needs them to process optional tips. The app itself sends no data anywhere. It does not access your location, contacts, camera, microphone, photos or any files other than the ones it saves for you.</p>
 
 <h2>Advertising and in-app purchases</h2>
 <p>The app is free. It shows no advertising and contains no third-party advertising or analytics code. Nothing in the app is locked behind a payment.</p>

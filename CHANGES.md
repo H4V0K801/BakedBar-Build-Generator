@@ -2,6 +2,8 @@
 
 versionCode 4206942 / versionName 420.69.42. Built on top of 420.69.41 (tip jar, feedback, phone fixes), which is all still here.
 
+**Privacy policy:** the Permissions section (in-app page and `store-listing/privacy-policy.html`) now says what the Play Billing Library adds to the merged manifest: `INTERNET`, `ACCESS_NETWORK_STATE` and the billing permission, matching the policy on GitHub.
+
 **Build:** `scripts/build-release.sh` now also runs `scripts/patch-generator.js` after `patch-www.js`. The `www/` in this project is already patched, so both scripts say there's nothing to do. No native code, permissions or Play settings changed.
 
 | Change | Where |
