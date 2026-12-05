@@ -24,7 +24,7 @@ Full in-app guide covers settings, skill locking, analysis, and more.
 The app collects no personal or usage data. Builds and settings stay on your device. Optional tips are handled by Google Play; the developer never receives payment details.
 
 **Privacy policy (required for Play Console):**  
-https://h4v0k801.github.io/BakedBar-Build-Generator/privacy-policy.html
+https://h4v0k801.github.io/BakedBar-Build-Generator/privacy.html
 
 A plain-file copy is also at  
 https://raw.githubusercontent.com/H4V0K801/BakedBar-Build-Generator/main/privacy-policy.html
@@ -35,6 +35,9 @@ Also available in-app and at [privacy-policy.html](privacy-policy.html).
 BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, sponsored, or approved by ArenaNet, LLC or NCSOFT Corporation.
 
 © ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.
+
+## Website and support
+https://h4v0k801.github.io/BakedBar-Build-Generator/ (served from `docs/` by GitHub Pages). BakedBar is free; optional tips ($1/$3/$5) go through Google Play Billing in the app's tip jar and unlock nothing.
 
 ## Contact
 alphametagamma420@gmail.com
