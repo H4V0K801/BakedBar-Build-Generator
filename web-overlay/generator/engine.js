@@ -2062,7 +2062,44 @@
     }
     return w;
   }
+  // v420.69.42 speed: during one Generate, attribute solving and bar scoring are cached. The key holds every plain
+  // field of the member (so any difference in setup gives a different key), the bar, and for scoring, which team
+  // states the rest of the party supplies. The cache is cleared at the start of every Generate.
+  let EVAL_MEMO = null, ATTR_MEMO = null;
+  function memoReset(on) { EVAL_MEMO = on ? new Map() : null; ATTR_MEMO = on ? new Map() : null; }
+  // Fields that never change a bar's attributes or score (generation-only hints and outputs).
+  const MEMO_SKIP = new Set(['bar', 'attrs', 'issues', 'score', 'rawScore', 'codeSkills', 'code', 'rolePlays', 'roleAsked', '_needBias', '_resNeed', '_theme', '_frozen']);
+  let KEY_CACHE = null; // set only inside fitnessTeam, where members don't change while they're scored
+  function memberKey(m) {
+    if (!m) return '';
+    if (KEY_CACHE) { const c = KEY_CACHE.get(m); if (c !== undefined) return c; }
+    const out = memberKeyRaw(m);
+    if (KEY_CACHE) KEY_CACHE.set(m, out);
+    return out;
+  }
+  function memberKeyRaw(m) {
+    let out = '';
+    for (const k in m) {
+      if (!Object.prototype.hasOwnProperty.call(m, k)) continue;
+      if (MEMO_SKIP.has(k)) continue;
+      const v = m[k];
+      if (v == null || typeof v === 'function') continue;
+      if (typeof v !== 'object') { out += k + '=' + v + ';'; continue; }
+      if (Array.isArray(v)) out += k + '=[' + v.map(x => (x && typeof x === 'object') ? (x.n || x.name || JSON.stringify(x)) : String(x)).join(',') + '];';
+      else if (v instanceof Set || v instanceof Map) out += k + '=' + v.size + ';';
+      else { try { out += k + '=' + JSON.stringify(v) + ';'; } catch (e) { out += k + '=?;'; } }
+    }
+    return out;
+  }
+  const barKey = bar => (bar || []).map(s => (s ? (s.g != null ? s.g : s.n) : '-')).join(',');
   function solveAttributes(m, bar) {
+    if (!ATTR_MEMO) return solveAttributesRaw(m, bar);
+    const key = memberKey(m) + '#' + barKey(bar);
+    let r = ATTR_MEMO.get(key);
+    if (!r) { r = solveAttributesRaw(m, bar); if (ATTR_MEMO.size > 30000) ATTR_MEMO.clear(); ATTR_MEMO.set(key, r); }
+    return r.map(x => (Array.isArray(x) ? x.slice() : x));
+  }
+  function solveAttributesRaw(m, bar) {
     const allowed = allowedAttrs(m);
     const w = attrWeights(m, bar);
     const pa = PRIMARY[m.primary];
@@ -4120,7 +4157,9 @@
     // role skeleton in the same slots (it was always physical, caster, control, healer, spirits, caster, conditions,
     // protector). One healer-capable profession is still guaranteed by resolveRandomProfessions.
     if (R && mix.length > 1) {
-      const alt = ['physical', 'caster', 'control', 'conditions', 'spirits', 'physical', 'caster'];
+      // martial professions are half of the ten, so a varied party plans two physical slots, not one
+      { const j = mix.lastIndexOf('caster'); if (j > 0 && mix.indexOf('caster') !== j) mix[j] = 'physical'; }
+      const alt = ['physical', 'physical', 'caster', 'control', 'conditions', 'spirits'];
       for (let j = 0; j < mix.length; j++) {
         if (mix[j] === 'protector' && R() < 0.5) mix[j] = alt[Math.floor(R() * alt.length) % alt.length];
         else if (mix[j] !== 'healer' && R() < 0.35) mix[j] = alt[Math.floor(R() * alt.length) % alt.length];
@@ -4503,7 +4542,10 @@
         const need = lockProfessions(x).filter(q => q !== p && q !== sc);
         const pool = (ROLE_PAIR_POOL[x.physKind || roles[i]] || ROLE_PAIR_POOL.caster).slice();
         // Prefer a pair whose primary is not already used, then any pair in the role pool.
-        const fresh = pool.filter(pair => !usedPri.includes(pair[0]) && (sc === RANDOM || sc === 'None' || pair[0] !== sc));
+        let fresh = pool.filter(pair => !usedPri.includes(pair[0]) && (sc === RANDOM || sc === 'None' || pair[0] !== sc));
+        // v420.69.42: rotate professions between Generates: primaries that led bars in the last party are skipped
+        // most of the time when another fresh pair fits the role.
+        if (RECENT_PRI && RECENT_PRI.size && R() < 0.7) { const f2 = fresh.filter(pair => !RECENT_PRI.has(pair[0])); if (f2.length) fresh = f2; }
         const cand = (fresh.length ? fresh : pool.filter(pair => sc === RANDOM || sc === 'None' || pair[0] !== sc));
         const pair = pick(cand.length ? cand : pool);
         if (p === RANDOM) p = need.length ? need.shift() : pair[0];
@@ -5825,12 +5867,12 @@
     }
     return w;
   }
-  const POW_W = [1, 0.35, 0.8, 1.15, 1.6, 2.0], GEM_W = 1.35, THEME_W = 2.2, PAIR_W = 1.2;
+  const POW_W = [1, 0.45, 0.9, 1.15, 1.4, 1.6], GEM_W = 1.5, THEME_W = 2.2, PAIR_W = 1.2;
   // Skills on screen from the last Generate are drawn less often, so pressing Generate again gives new bars.
-  let RECENT = null; const RECENT_W = 0.4;
+  let RECENT = null, RECENT_PRI = null; const RECENT_W = 0.25;
   // A style for a generated bar: one tag theme its professions can fill with decent skills that fit its role.
   const THEME_ROLE = { healer: ['heal'], protector: ['prot'], melee: ['melee'], ranged: ['ranged'], physical: ['melee', 'ranged'], caster: ['nuke'], control: ['control'], support: ['support', 'spirit'], utility: ['support', 'spirit'], minion: ['minion'] };
-  function pickTheme(m, R, P) {
+  function pickTheme(m, R, P, used) {
     const rk = THEME_ROLE[m.requestedRole || m.identityRole || m.plannedRole] || null;
     const cnt = new Map();
     for (const s of P) {
@@ -5838,7 +5880,8 @@
       if (rk && !rk.some(r => s.tg.roles[r])) continue;
       for (const t of s.tg.theme) cnt.set(t, (cnt.get(t) || 0) + 1);
     }
-    const c = [...cnt.entries()].filter(e => e[1] >= 4 && e[0] !== 'resurrection');
+    let c = [...cnt.entries()].filter(e => e[1] >= 4 && e[0] !== 'resurrection');
+    if (used && used.size) { const c2 = c.filter(e => !used.has(e[0])); if (c2.length) c = c2; }
     if (!c.length) return null;
     let tot = c.reduce((a, e) => a + Math.sqrt(e[1]), 0), r = R() * tot;
     for (const e of c) { r -= Math.sqrt(e[1]); if (r <= 0) return e[0]; }
@@ -5987,6 +6030,10 @@
     return team;
   }
   function fitnessTeam(members, settings) {
+    KEY_CACHE = EVAL_MEMO ? new WeakMap() : null;
+    try { return fitnessTeamRaw(members, settings); } finally { KEY_CACHE = null; }
+  }
+  function fitnessTeamRaw(members, settings) {
     let pen = 0, sum = 0;
     members.forEach(m => { const r = gaFinalRole(m); if (r && r !== m.role) m.role = r; });
     members.forEach((m, i) => {
@@ -6153,6 +6200,54 @@
     }
     if (dirty) out.bar = legalizeBar(out, out.bar, plan, allegiance, R, getPool);
     if (dirty || !out.role) out.role = barRole(out.bar);
+    return out;
+  }
+  // v420.69.42 polish: replace the bar's weakest slot (a lone skill in a 4th attribute line, a payoff nothing sets up,
+  // a weak skill, a dead chain skill) with the best of a few legal candidates, judged by the bar's own score.
+  function repairMember(m, R, plan, allegiance, getPool, ts, size) {
+    if (!m || m._frozen || !(m.bar || []).length) return null;
+    const bar = m.bar.slice();
+    const lockNames = new Set(((plan && plan.placed) || []).map(p => p.s.n));
+    const free = bar.map((s, i) => i).filter(i => bar[i] && !lockNames.has(bar[i].n) && !(m.mustSkills || []).includes(bar[i].n) && bar[i].n !== m.mustElite);
+    if (!free.length) return null;
+    const lineN = new Map(); for (const s of bar) if (s && s.realAttr) lineN.set(s.realAttr, (lineN.get(s.realAttr) || 0) + 1);
+    const miss = new Set(tagSynergy(bar, ts).miss);
+    const bad = i => { const s = bar[i]; let b = 0;
+      if (lineN.size > 3 && s.realAttr && lineN.get(s.realAttr) === 1) b += 3;
+      if (miss.has(s.n)) b += 2;
+      if (s.pow <= 1) b += 2; else if (s.pow === 2) b += 0.5;
+      if (s.e) b -= 1.5; // elites are swapped only when clearly bad
+      return b; };
+    const ranked = free.map(i => [i, bad(i)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    // a martial bar with no stance: swap its weakest non-elite skill for a stance
+    const stanceMode = (m.role === 'physical' || m.role === 'melee' || m.role === 'ranged') && !bar.some(isStanceSkill) && (!ranked.length || R() < 0.5);
+    let slot;
+    if (stanceMode) { const ne = free.filter(i => !bar[i].e).sort((a, b) => (bar[a].pow - bar[b].pow) || (bad(b) - bad(a))); if (!ne.length) return null; slot = ne[0]; }
+    else if (ranked.length) slot = ranked[0][0];
+    else return null;
+    const old = bar[slot];
+    const rest = bar.filter((_, j) => j !== slot);
+    const P = (getPool || getDefaultPool)(m, allegiance);
+    const mainLines = new Set([...lineN.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]));
+    const cands = [];
+    const src = stanceMode ? P.filter(isStanceSkill) : P;
+    for (let t = 0; t < 60 && cands.length < 6; t++) {
+      const s = src[(R() * src.length) | 0];
+      if (!s || s === old || cands.includes(s) || !!s.e !== !!old.e || rest.includes(s)) continue;
+      if (stanceMode && !isStanceSkill(s)) continue;
+      if (RECENT && RECENT.has(s.n) && t < 40) continue; // keep repairs from pulling last Generate's skills back in
+      if (s.realAttr && !mainLines.has(s.realAttr) && lineN.size >= 3) continue;
+      if (!legalAdd(m, rest, s, allegiance)) continue;
+      cands.push(s);
+    }
+    if (!cands.length) return null;
+    const score = b => evaluateBar(m, b, ts, size).score;
+    let bestBar = null, bestS = score(bar);
+    for (const s of cands) { const b = bar.slice(); b[slot] = s; const v = score(b); if (v > bestS) { bestS = v; bestBar = b; } }
+    if (!bestBar) return null;
+    const out = cloneMember(m);
+    out.bar = legalizeBar(out, bestBar, plan, allegiance, R, getPool);
+    out.role = barRole(out.bar);
     return out;
   }
   function crossoverTeam(a, b, R, plans, allegiance, spec, getPool) {
@@ -6752,6 +6847,12 @@
     if (!DB) throw new Error('call init(skills) first');
     settings = mergeTeamNeeds(settings || {});
     RECENT = (settings.avoidSkills && settings.avoidSkills.length) ? new Set(settings.avoidSkills) : null;
+    RECENT_PRI = null;
+    if (RECENT) { // a profession with 4+ skills on screen led a bar last time
+      const pc = new Map(); for (const sk of DB.all) if (RECENT.has(sk.n) && sk.p !== 'Common') pc.set(sk.p, (pc.get(sk.p) || 0) + 1);
+      RECENT_PRI = new Set([...pc.entries()].filter(e => e[1] >= 4).map(e => e[0]));
+    }
+    memoReset(true);
     if (seed == null) seed = hiddenSeed();
     const R = rng(seed);
     const cancelled = () => !!(opts.cancelled && opts.cancelled());
@@ -6815,6 +6916,7 @@
       if (!m.role && v.suggestedRole) m.role = v.suggestedRole;
     }
     const lockIssues = [];
+    const usedThemes = new Set(); // each member gets its own style when its professions allow it
     const plans = members.map((m, i) => {
       const plan = coerceLockPlan(m, allegiance);
       (plan.warnings || []).forEach(w => lockWarns.push(memberLabel(i) + ': ' + w));
@@ -6823,7 +6925,7 @@
       m._lockSlots = plan.placed.map(p => ({ n: p.s.n, slot: p.slot }));
       m.lockedNames = plan.placed.map(p => p.s.n);
       ensureWeaponLine(m, R);
-      if (!m._frozen && !isBuildLocked(m) && R() < 0.75) { try { m._theme = pickTheme(m, R, getDefaultPool(m, allegiance)); } catch (e) { m._theme = null; } }
+      if (!m._frozen && !isBuildLocked(m) && R() < 0.8) { try { m._theme = pickTheme(m, R, getDefaultPool(m, allegiance), usedThemes); if (m._theme) usedThemes.add(m._theme); } catch (e) { m._theme = null; } }
       return plan;
     });
     const frozen = new Set();
@@ -6915,6 +7017,9 @@
         for (let i = 0; i < best.length; i++) {
           const m = best[i];
           if (!m || m._frozen || isBuildLocked(m) || (rerollOnly != null && i !== rerollOnly)) continue;
+          // first a targeted repair of the bar's weakest slot, then random single-member tries
+          { const c = repairMember(m, R, plans[i], allegiance, getPool, teamState(best, i), best.length);
+            if (c) { const cand = best.map((x, j) => (j === i ? c : x)); const f = fitnessTeam(cand, settings); evals++; if (f > bestFit) { best = cand; bestFit = f; improved = true; continue; } } }
           for (let t = 0; t < GA.polishTries; t++) {
             const c = mutateMember(cloneMember(m), R, plans[i], allegiance, spec[i], getPool);
             if (!c || !c.bar || c.bar.map(x => x && x.n).join('|') === m.bar.map(x => x && x.n).join('|')) continue;
@@ -7065,7 +7170,7 @@
 
   function generateParty(spec, settings, seed, prev, opts) {
     if (!(settings && settings.classicGenerate)) {
-      return generatePartyGA(spec, settings, seed, prev, opts);
+      try { return generatePartyGA(spec, settings, seed, prev, opts); } finally { memoReset(false); }
     }
 
 
@@ -8275,8 +8380,33 @@
     for (const id in SKILL_PRIOR_COUNTS) { const sk = DB.byId.get(+id); if (sk) out.set(sk, Math.min(1, Math.log1p(SKILL_PRIOR_COUNTS[id]) / cap)); }
     SKILL_PRIOR = out;
   }
+  // The team states this bar's score can actually see: its skills' conditional states and tag needs that a
+  // teammate can supply, plus 'hexed' (hex-removal chains). Anything else about the team doesn't change the score.
+  function tsKey(ts, bar) {
+    if (!ts) return 'x';
+    let k = (ts.pr && ts.pr.get('hexed')) ? 'h' : '-';
+    for (const s of bar || []) {
+      if (!s) continue;
+      for (const st of s.co) {
+        if (st === 'any_condition') { k += COMBO_COND_STATES.some(c => ts.pr.get(c)) ? 'A' : 'a'; continue; }
+        if (TEAM_STATES.has(st)) k += ts.pr.get(st) ? '1' : '0';
+      }
+      if (s.tg) for (const st of s.tg.needs) {
+        if (!TAG_TEAM_OK.has(st)) continue;
+        k += (ts.tg && (ts.tg.get(st) || (st === 'foe_conditioned' && TAG_FOE_CONDS.some(c => ts.tg.get(c))))) ? 'T' : 't';
+      }
+    }
+    return k;
+  }
   function evaluateBar(m, bar, ts, size) {
     if (LEGACY_SCORING) return evaluateBarLegacy(m, bar, ts, size);
+    if (!EVAL_MEMO || (m && m.attrs && m.attrs.length)) return evaluateBarRaw(m, bar, ts, size);
+    const key = memberKey(m) + '#' + barKey(bar) + '#' + tsKey(ts, bar) + '#' + size;
+    let r = EVAL_MEMO.get(key);
+    if (!r) { r = evaluateBarRaw(m, bar, ts, size); if (EVAL_MEMO.size > 30000) EVAL_MEMO.clear(); EVAL_MEMO.set(key, r); }
+    return { score: r.score, issues: r.issues.slice() };
+  }
+  function evaluateBarRaw(m, bar, ts, size) {
     const issues = [];
     bar = (bar || []).filter(Boolean);
     const role = (m && m.role === 'utility') ? 'support' : (m && m.role);
