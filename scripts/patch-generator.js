@@ -27,6 +27,10 @@ app = rep('app.js', app, "      ${roles(s) ? '<div class=\"tt-roles\">Roles: ' +
   "      ${s.tg && s.tg.use ? '<div class=\"tt-roles\">Tip: ' + esc(s.tg.use) + '</div>' : ''}\n" +
   "      ${s.tg ? '<div class=\"tt-roles\">Strength: ' + '\\u2605'.repeat(s.tg.pow) + '\\u2606'.repeat(5 - s.tg.pow) + '</div>' : ''}\n" +
   "      ${roles(s) ? '<div class=\"tt-roles\">Roles: ' + esc(roles(s)) + '</div>' : ''}${i != null");
+// Every bar is built fresh: proven PvX and pre-made bars are no longer dropped in as members.
+app = rep('app.js', app, "  const ALL_POOLS = { random: true, premade: true, pvx: true };", "  const ALL_POOLS = { random: true }; // 420.69.42: every bar is built fresh (no PvX / pre-made bars dropped in)");
+// The skills on screen are passed along so the next Generate leans toward different ones.
+app = rep('app.js', app, "    pools: ALL_POOLS,\n", "    pools: ALL_POOLS,\n    avoidSkills: (result && result.members && !result._stale) ? [...new Set(result.members.flatMap(m => (m && m.bar || []).map(s => s && s.n).filter(Boolean)))] : [],\n");
 let tj = rd('tipjar.js'); tj = tj.split(FROM).join(TO);
 fs.copyFileSync(path.join(GEN, 'engine.js'), path.join(OUT, 'engine.js'));
 fs.copyFileSync(path.join(GEN, 'tags.js'), path.join(OUT, 'data', 'tags.js'));

@@ -3483,9 +3483,9 @@
       ['Necromancer','Mesmer'],['Necromancer','Elementalist'],['Necromancer','Monk'],
       ['Ritualist','Elementalist'],['Ritualist','Mesmer'],['Ritualist','Monk']
     ],
-    control: [['Mesmer','Necromancer'],['Mesmer','Ritualist'],['Necromancer','Mesmer'],['Mesmer','Monk']],
+    control: [['Mesmer','Necromancer'],['Mesmer','Ritualist'],['Mesmer','Monk'],['Necromancer','Mesmer'],['Necromancer','Ritualist'],['Necromancer','Monk'],['Elementalist','Mesmer']],
     conditions: [['Ranger','Necromancer'],['Dervish','Ranger'],['Necromancer','Ranger'],['Mesmer','Ranger'],['Paragon','Ranger']],
-    melee: [['Warrior','Paragon'],['Warrior','Elementalist'],['Warrior','Monk'],['Assassin','Dervish'],['Assassin','Warrior'],['Dervish','Warrior'],['Dervish','Assassin']],
+    melee: [['Warrior','Paragon'],['Warrior','Elementalist'],['Warrior','Monk'],['Assassin','Dervish'],['Assassin','Warrior'],['Assassin','Monk'],['Dervish','Warrior'],['Dervish','Assassin'],['Dervish','Monk']],
     ranged: [['Ranger','Monk'],['Ranger','Paragon'],['Ranger','Warrior'],['Paragon','Ranger'],['Paragon','Warrior'],['Ranger','Mesmer']]
   };
   // v420.69-26: presets FORCE their identity (professions + core skills) unless the user
@@ -4055,7 +4055,7 @@
     }
     return tn;
   }
-  function planRolesForSize(size, settings, spec) {
+  function planRolesForSize(size, settings, spec, R) {
     const preset = (settings && settings.teamNeeds && settings.teamNeeds.preset) || 'Custom';
     const n = Math.max(1, size | 0);
     const out = Array(n).fill(null); // v30: unassigned slots get the varied mix at the end, not a default 'caster'
@@ -4116,6 +4116,17 @@
     const mix = ['physical', 'caster', 'control', 'healer', 'spirits', 'caster', 'conditions', 'protector']
       .filter(r => !(DAMAGE_ROLE_COUNTS_EXACT && (r === 'physical' || r === 'caster') && asked(r)))
       .filter(r => !(r === 'healer' && (tn.healers | 0) > 0) && !(r === 'protector' && (tn.protectors | 0) > 0));
+    // v420.69.42: with an RNG (Generate), the filler mix is varied and shuffled so parties don't all share the same
+    // role skeleton in the same slots (it was always physical, caster, control, healer, spirits, caster, conditions,
+    // protector). One healer-capable profession is still guaranteed by resolveRandomProfessions.
+    if (R && mix.length > 1) {
+      const alt = ['physical', 'caster', 'control', 'conditions', 'spirits', 'physical', 'caster'];
+      for (let j = 0; j < mix.length; j++) {
+        if (mix[j] === 'protector' && R() < 0.5) mix[j] = alt[Math.floor(R() * alt.length) % alt.length];
+        else if (mix[j] !== 'healer' && R() < 0.35) mix[j] = alt[Math.floor(R() * alt.length) % alt.length];
+      }
+      for (let j = mix.length - 1; j > 0; j--) { const r = Math.floor(R() * (j + 1)) % (j + 1); const t = mix[j]; mix[j] = mix[r]; mix[r] = t; }
+    }
     let k = 0;
     for (let i = 0; i < out.length; i++) {
       if (!fixed[i] && !out[i]) out[i] = mix.length ? mix[k++ % mix.length] : 'control';
@@ -4478,7 +4489,7 @@
     if (!spec.some(isRandomSlot)) return applyDefaultPhysKinds(spec, settings);
     const pick = list => list[Math.floor(R() * list.length) % list.length];
     const frozen = i => spec[i].buildLocked && prev && prev.members && prev.members[i] && (prev.members[i].bar || []).length === 8;
-    const roles = planRolesForSize(spec.length, settings || {}, spec);
+    const roles = planRolesForSize(spec.length, settings || {}, spec, R);
     const draw = () => {
       const usedPri = [];
       return spec.map((x, i) => {
@@ -5800,6 +5811,7 @@
     // v420.69.42 tags: draw strong skills more often (rated strength, not popularity), give strong skills that proven
     // builds overlook an extra look, lean into the bar's style, and pair setups with payoffs already on the bar.
     // This only changes what the generator tries; the score still decides what is kept.
+    if (RECENT && RECENT.has(s.n) && !(m && ((m.mustSkills && m.mustSkills.includes(s.n)) || m.mustElite === s.n))) w *= RECENT_W;
     if (s.tg) {
       w *= POW_W[s.pow] || 1;
       if (SKILL_PRIOR && !SKILL_PRIOR.get(s) && s.pow >= 3) w *= GEM_W;
@@ -5814,6 +5826,8 @@
     return w;
   }
   const POW_W = [1, 0.35, 0.8, 1.15, 1.6, 2.0], GEM_W = 1.35, THEME_W = 2.2, PAIR_W = 1.2;
+  // Skills on screen from the last Generate are drawn less often, so pressing Generate again gives new bars.
+  let RECENT = null; const RECENT_W = 0.4;
   // A style for a generated bar: one tag theme its professions can fill with decent skills that fit its role.
   const THEME_ROLE = { healer: ['heal'], protector: ['prot'], melee: ['melee'], ranged: ['ranged'], physical: ['melee', 'ranged'], caster: ['nuke'], control: ['control'], support: ['support', 'spirit'], utility: ['support', 'spirit'], minion: ['minion'] };
   function pickTheme(m, R, P) {
@@ -6737,6 +6751,7 @@
     opts = opts || {};
     if (!DB) throw new Error('call init(skills) first');
     settings = mergeTeamNeeds(settings || {});
+    RECENT = (settings.avoidSkills && settings.avoidSkills.length) ? new Set(settings.avoidSkills) : null;
     if (seed == null) seed = hiddenSeed();
     const R = rng(seed);
     const cancelled = () => !!(opts.cancelled && opts.cancelled());

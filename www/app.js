@@ -3,7 +3,7 @@
   const E = window.GWEngine, C = window.GWCodec, S = window.GWStore; // NB-14 scoring fix 6: the unused joint scorer (GWJoint) is no longer loaded or warmed
   let pendingHistory = false;
   // v420.69-20: Build pool checkboxes and per-member overrides are gone. Generate always uses all three sources.
-  const ALL_POOLS = { random: true, premade: true, pvx: true };
+  const ALL_POOLS = { random: true }; // 420.69.42: every bar is built fresh (no PvX / pre-made bars dropped in)
   E.init(window.GW_SKILLS);
   const $ = s => document.querySelector(s), esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const emptySlot = () => ({ primary: 'Random', secondary: 'Random', preferred: '', locked: [], buildLocked: false, profLocked: false, allowPveOnly: false, wantedRole: 'random', profSource: 'random', roleSource: 'user', keepProfOnReroll: false }); // [req 5] default role = Random
@@ -586,6 +586,7 @@
     minimums: { healers: num('#minHealers', 8), protectors: num('#minProtectors', 8), condRemoval: num('#minCond', 16), res: 0, minionMasters: num('#minMMs', 4) },
     teamNeeds: currentTeamNeeds(),
     pools: ALL_POOLS,
+    avoidSkills: (result && result.members && !result._stale) ? [...new Set(result.members.flatMap(m => (m && m.bar || []).map(s => s && s.n).filter(Boolean)))] : [],
     pinHeroOrder: !!(typeof layoutState !== 'undefined' && layoutState && layoutState.pinHeroOrder),
   });
   // v420.69-20: always draw from Random, Pre-made and PvXwiki (the old "all three ticked" mix).
