@@ -1,3 +1,14 @@
+# BakedBar 420.69.42: optional tip jar and privacy policy update
+
+December 5, 2026 (America/Denver).
+
+- Optional tip jar through Google Play Billing: one-time consumable tips (`tip_small` $1, `tip_medium` $3, `tip_large` $5; prices may vary by region). Tips unlock nothing.
+- Privacy policy updated for 420.69.42: the app requests `INTERNET` and `ACCESS_NETWORK_STATE` only because the Google Play Billing library needs them to process optional tips. The app itself sends no data anywhere. It still has no ads, no analytics and no accounts, collects or shares no personal data, and stores builds locally on the device. Payments are handled entirely by Google Play.
+
+The 420.69.40 Play-build notes below are otherwise unchanged.
+
+---
+
 # BakedBar 420.69.40: Play build, rebrand and audit fixes
 
 Built Nov 25, 2026 (MST) from the GWBGE 420.69.39 web app (`gwbge-apk/src/assets/public`, unchanged) in a fresh Capacitor 8.6.3 Android project. The originals were not modified.

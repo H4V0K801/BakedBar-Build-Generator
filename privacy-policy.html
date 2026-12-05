@@ -23,13 +23,13 @@ li{margin:4px 0}
 <p><strong>BakedBar: Build Generator</strong> (Android app, package <code>com.bakedbar.buildgen</code>)<br>
 Developer: the BakedBar developer, as named on the Google Play listing<br>
 Contact: <a href="mailto:alphametagamma420@gmail.com">alphametagamma420@gmail.com</a><br>
-Effective date: November 25, 2026 (applies to version 420.69.40 and later)</p>
+Effective date / last updated: December 5, 2026 (applies to version 420.69.42 and later)</p>
 
 <h2>Summary</h2>
-<p>BakedBar does not collect, transmit, sell or share any personal or usage data. It has no accounts, no ads, no analytics, no crash reporting and no tracking. The app works fully offline: all skill data, icons and the build generator are packaged inside the app.</p>
+<p>BakedBar does not collect, transmit, sell or share any personal or usage data. It has no accounts, no ads, no analytics, no crash reporting and no tracking. Skill data, icons and the build generator are packaged inside the app and work offline. Builds stay stored locally on the device. Optional tips, if you choose to leave one, are processed entirely by Google Play; the developer never receives your payment details.</p>
 
 <h2>Information we collect</h2>
-<p>None. The app does not send any information to the developer or to anyone else, and it does not use cookies, advertising IDs, tracking pixels, or third-party software development kits (SDKs) for advertising, analytics or crash reporting.</p>
+<p>None. The app does not send any information to the developer or to anyone else, and it does not use cookies, advertising IDs, tracking pixels, or third-party software development kits (SDKs) for advertising, analytics or crash reporting. If you leave an optional tip, Google Play handles that payment as described under <em>Optional tips</em> below; the developer does not receive your card or other payment details.</p>
 
 <h2>Data stored on your device</h2>
 <p>To work, the app keeps a few things in its own private storage on your device:</p>
@@ -38,7 +38,7 @@ Effective date: November 25, 2026 (applies to version 420.69.40 and later)</p>
 <li>your History (the last 50 generated parties),</li>
 <li>your last party and settings, and your layout preferences (such as text size and columns).</li>
 </ul>
-<p>This information never leaves your device through the app. You can delete it at any time with <em>Clear history</em> or <em>Remove</em> in the app, or by clearing the app's storage in Android Settings or uninstalling the app.</p>
+<p>This information never leaves your device through the app. Builds stay stored locally on the device. You can delete this information at any time with <em>Clear history</em> or <em>Remove</em> in the app, or by clearing the app's storage in Android Settings or uninstalling the app.</p>
 
 <h2>Android backup</h2>
 <p>If you have turned on Android's backup (for example Google backup) or device-to-device transfer, Android may include the app's settings, Favorites and History in that backup so they can be restored on a new device. This backup is handled by Android and your backup provider under your own account and settings; the developer cannot see it. Saved template files are excluded from backup.</p>
@@ -50,10 +50,20 @@ Effective date: November 25, 2026 (applies to version 420.69.40 and later)</p>
 <p>When you tap <em>Save</em> or <em>Save All Builds</em>, the app writes a template file (.txt) or a .zip file to the app's own storage folder on your device (and, where Android allows it, a copy to your Documents folder), then opens the Android Share sheet. Nothing is sent anywhere unless you choose a destination in the Share sheet; whatever app you choose (for example email, messaging or a cloud drive) handles the file under its own privacy policy. <em>Export Favorites</em> and <em>Import Favorites</em> work the same way and only use files you choose.</p>
 
 <h2>Permissions</h2>
-<p>The app requests no Android permissions. It has no internet access and does not access your location, contacts, camera, microphone, photos or any files other than the ones it saves for you.</p>
+<p>The app requests the Android permissions <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code>. These are required only because the Google Play Billing library needs them to process optional tips. The app itself sends no data anywhere. It does not access your location, contacts, camera, microphone, photos or any files other than the ones it saves for you.</p>
 
-<h2>Advertising and in-app purchases</h2>
+<h2>Advertising</h2>
 <p>The app shows no advertising and contains no third-party advertising or analytics code.</p>
+
+<h2>Optional tips</h2>
+<p>The app offers optional, one-time consumable tips through Google Play Billing:</p>
+<ul>
+<li><code>tip_small</code> — $1,</li>
+<li><code>tip_medium</code> — $3,</li>
+<li><code>tip_large</code> — $5.</li>
+</ul>
+<p>Prices may vary by region. Tips are entirely optional and unlock nothing in the app.</p>
+<p>Payments are handled entirely by Google Play. The developer never receives your card or other payment details. Google Play's privacy policy at <a href="https://policies.google.com/privacy">https://policies.google.com/privacy</a> covers those transactions.</p>
 
 <h2>Children's privacy</h2>
 <p>The app does not knowingly collect any information from anyone, including children under 13, because it does not collect information at all.</p>
