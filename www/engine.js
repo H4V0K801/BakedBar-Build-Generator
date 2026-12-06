@@ -4159,7 +4159,7 @@
     if (R && mix.length > 1) {
       // martial professions are half of the ten, so a varied party plans two physical slots, not one
       { const j = mix.lastIndexOf('caster'); if (j > 0 && mix.indexOf('caster') !== j) mix[j] = 'physical'; }
-      const alt = ['physical', 'physical', 'caster', 'control', 'conditions', 'spirits'];
+      const alt = ['physical', 'physical', 'caster', 'control', 'conditions', 'spirits', 'minion'];
       for (let j = 0; j < mix.length; j++) {
         if (mix[j] === 'protector' && R() < 0.5) mix[j] = alt[Math.floor(R() * alt.length) % alt.length];
         else if (mix[j] !== 'healer' && R() < 0.35) mix[j] = alt[Math.floor(R() * alt.length) % alt.length];
@@ -5173,7 +5173,7 @@
   // NB-10 fix 10: diversify Monk backline secondaries are handled at profession draw;
   // this pass varies elites, caps extra Unyielding Aura unless Force UA asked, and
   // replaces token 0-point caster elites on healers/protectors.
-  function diversifyMonkBackline(members, settings, allegiance) {
+  function diversifyMonkBackline(members, settings, allegiance, skipMember) {
     if (!members) return;
     const forceUA = ((settings && settings.teamNeeds) || {}).forceUA | 0;
     const allowUA = forceUA > 0 ? forceUA : 1;
@@ -5181,6 +5181,7 @@
     const isMonkBack = m => m && typeof isMonkPrimary === 'function' && isMonkPrimary(m) && (m.role === 'healer' || m.role === 'protector' || m.requestedRole === 'healer' || m.requestedRole === 'protector');
     const replaceElite = (m, pred) => {
       if (!m || (typeof isBuildLocked === 'function' && isBuildLocked(m))) return false;
+      if (skipMember && skipMember(m)) return false;
       const el = (m.bar || []).find(s => s && s.e);
       if (!el || (typeof isLocked === 'function' && isLocked(m, el))) return false;
       if (m.mustElite && el.n === m.mustElite) return false;
@@ -5858,7 +5859,11 @@
       w *= POW_W[s.pow] || 1;
       if (SKILL_PRIOR && !SKILL_PRIOR.get(s) && s.pow >= 3) w *= GEM_W;
       if (m && !m.leader && s.tg.ai === 'poor') w *= 0.6;
-      if (m && m._theme && s.tg.theme.includes(m._theme)) w += THEME_W;
+      if (m && m._theme && s.tg.theme.includes(m._theme)) {
+        // lean into the style, but don't let it drag in extra attribute lines
+        const lines = new Set(((m.bar) || []).map(x => x && x.realAttr).filter(Boolean));
+        if (!s.realAttr || lines.size < 2 || lines.has(s.realAttr)) w += THEME_W; else w += THEME_W * 0.25;
+      }
       const bar = m && m.bar;
       if (bar && bar.length) {
         const g = tagGives(s);
@@ -6212,10 +6217,13 @@
     if (!free.length) return null;
     const lineN = new Map(); for (const s of bar) if (s && s.realAttr) lineN.set(s.realAttr, (lineN.get(s.realAttr) || 0) + 1);
     const miss = new Set(tagSynergy(bar, ts).miss);
+    let hog = null;
+    { const er = energyRating(m, bar, size); if (er && er.rating === 'burst') { const ne = bar.filter(x => x && !x.e && (x.en || 0) > 0); if (ne.length) hog = ne.reduce((a, b) => ((b.load || 0) > (a.load || 0) ? b : a)); } }
     const bad = i => { const s = bar[i]; let b = 0;
       if (lineN.size > 3 && s.realAttr && lineN.get(s.realAttr) === 1) b += 3;
       if (miss.has(s.n)) b += 2;
       if (s.pow <= 1) b += 2; else if (s.pow === 2) b += 0.5;
+      if (hog && s === hog) b += 1.5;
       if (s.e) b -= 1.5; // elites are swapped only when clearly bad
       return b; };
     const ranked = free.map(i => [i, bad(i)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
@@ -7018,8 +7026,15 @@
           const m = best[i];
           if (!m || m._frozen || isBuildLocked(m) || (rerollOnly != null && i !== rerollOnly)) continue;
           // first a targeted repair of the bar's weakest slot, then random single-member tries
-          { const c = repairMember(m, R, plans[i], allegiance, getPool, teamState(best, i), best.length);
-            if (c) { const cand = best.map((x, j) => (j === i ? c : x)); const f = fitnessTeam(cand, settings); evals++; if (f > bestFit) { best = cand; bestFit = f; improved = true; continue; } } }
+          { let fixed = false;
+            for (let rep = 0; rep < 4; rep++) { // keep repairing this bar while each repair helps the team
+              const cur = best[i];
+              const c = repairMember(cur, R, plans[i], allegiance, getPool, teamState(best, i), best.length);
+              if (!c) break;
+              const cand = best.map((x, j) => (j === i ? c : x)); const f = fitnessTeam(cand, settings); evals++;
+              if (f > bestFit) { best = cand; bestFit = f; improved = true; fixed = true; } else break;
+            }
+            if (fixed) continue; }
           for (let t = 0; t < GA.polishTries; t++) {
             const c = mutateMember(cloneMember(m), R, plans[i], allegiance, spec[i], getPool);
             if (!c || !c.bar || c.bar.map(x => x && x.n).join('|') === m.bar.map(x => x && x.n).join('|')) continue;
@@ -7090,7 +7105,7 @@
     members.forEach(m => { if (m._poolHold) { m.buildLocked = false; delete m._poolHold; m._locks = []; } else if (!m._pool) m._pool = isBuildLocked(m) ? (m._pool || 'random') : 'random'; });
     // Heroes 2–8 line up by primary profession; the player (member 1) never moves.
     // Re-roll keeps every slot where it is: relabel roles but never re-sort the party (only a full Generate orders heroes).
-    diversifyMonkBackline(members, settings, allegiance);
+    diversifyMonkBackline(members, settings, allegiance, rerollOnly != null ? (m => members.indexOf(m) !== rerollOnly) : null); // a re-roll never edits the other members
     trackPass('topUpSkillNeeds', () => topUpSkillNeeds(members, settings, allegiance, frozen, getPool, rerollOnly)); // NB-11 fixes 3, 11
     // NB-11 fix 5 follow-up: the Monk-diversity swaps and plants above can tip a planned Healer into a Protection bar
     // (Protectors 4 came out 5 of 4). When an exact Healer / Protector count is over, cap once more, then re-plant.
