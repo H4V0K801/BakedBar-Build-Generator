@@ -12,6 +12,9 @@ onmessage = function (ev) {
       if (msg.pools) {
         try { GWEngine.setPools(msg.pools); } catch (e) { /* ignore bad pools */ }
       }
+      if (msg.ideas && GWEngine.setIdeas) {
+        try { GWEngine.setIdeas(msg.ideas); } catch (e) { /* ignore bad idea data */ } // 420.69.42 build-idea library
+      }
       postMessage({ type: 'ready' });
       return;
     }

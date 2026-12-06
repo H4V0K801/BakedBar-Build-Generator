@@ -5,6 +5,7 @@
   // v420.69-20: Build pool checkboxes and per-member overrides are gone. Generate always uses all three sources.
   const ALL_POOLS = { random: true }; // 420.69.42: every bar is built fresh (no PvX / pre-made bars dropped in)
   E.init(window.GW_SKILLS);
+  if (window.GW_IDEAS && E.setIdeas) { try { E.setIdeas(window.GW_IDEAS); } catch (e) { /* bad idea data: build without it */ } } // 420.69.42 build-idea library
   const $ = s => document.querySelector(s), esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const emptySlot = () => ({ primary: 'Random', secondary: 'Random', preferred: '', locked: [], buildLocked: false, profLocked: false, allowPveOnly: false, wantedRole: 'random', profSource: 'random', roleSource: 'user', keepProfOnReroll: false }); // [req 5] default role = Random
   let size = 8, slots = Array.from({ length: 8 }, emptySlot), result = null, lastSpec = null, skipHistory = false;
@@ -729,7 +730,7 @@
           if (msg.type === 'ready' && !settled) { settled = true; gaWorker = w; resolve(w); return; }
           if (gaActive && gaActive.onMessage) gaActive.onMessage(msg);
         };
-        w.postMessage({ type: 'init', skills: window.GW_SKILLS, pools: window.GW_POOLS || null });
+        w.postMessage({ type: 'init', skills: window.GW_SKILLS, pools: window.GW_POOLS || null, ideas: window.GW_IDEAS || null });
         setTimeout(() => { if (!settled) fail(); }, 8000);
       } catch (e) { resolve(null); }
     });

@@ -5078,14 +5078,24 @@
     const names = (arr, n) => arr.map(s => s.n).slice(0, n || 2).join(' and ');
     const elite = bar.find(s => s.e);
     const st = barStyle(bar);
+    // v420.69.42: a bar built around a library idea opens with the idea's name, why it works and how to play it.
+    const idea = m && m.idea && m.idea.name ? m.idea : null;
+    if (idea) { lines.push('Build idea: ' + idea.name + (idea.why ? '. ' + idea.why.replace(/\.?\s*$/, '.') : '.')); if (idea.play) lines.push(idea.play.replace(/\.?\s*$/, '.')); }
     if (st) lines.push('Style: ' + st + '.');
-    if (elite) lines.push('Lead with ' + elite.n + (elite.tg && elite.tg.use ? ': ' + elite.tg.use.replace(/\.$/, '').replace(/^./, c => c.toLowerCase()) : '') + '.');
+    if (elite && !idea) lines.push('Lead with ' + elite.n + (elite.tg && elite.tg.use ? ': ' + elite.tg.use.replace(/\.$/, '').replace(/^./, c => c.toLowerCase()) : '') + '.');
     // v420.69.42: name up to two setup -> payoff pairs from the tags, in plain words, so the player knows the order
     // that makes the bar work ("Knock foes down with Shock, then hit them with Aftershock for extra damage.").
-    const named = new Set(elite ? [elite.n] : []);
+    const named = new Set((elite ? [elite.n] : []).concat(idea && idea.core ? idea.core : []));
     const groups = [];
     for (const [q, p, st] of setupPayoffs(bar, 3)) { const g = groups.find(x => x.q === q && x.st === st); if (g) g.ps.push(p); else groups.push({ q, st, ps: [p] }); }
-    for (const g of groups.slice(0, 2)) { lines.push(synergyLine(g.q, g.ps, g.st)); named.add(g.q.n); g.ps.forEach(x => named.add(x.n)); }
+    // each skill is named once: a pair whose skills a line above already named is skipped (the elite may still lead a
+    // pair when no idea named it)
+    let pairLines = 0;
+    for (const g of groups) {
+      if (pairLines >= 2) break;
+      if ([g.q].concat(g.ps).some(x => named.has(x.n) && !(!idea && elite && x.n === elite.n))) continue;
+      lines.push(synergyLine(g.q, g.ps, g.st)); pairLines++; named.add(g.q.n); g.ps.forEach(x => named.add(x.n));
+    }
     const rest = bar.filter(s => s && !s.e && !named.has(s.n));
     let role = (m && (m.rolePlays || m.role)) || 'support';
     if (role === 'utility') role = 'support';
@@ -5894,6 +5904,10 @@
     }
     if (m && m.mustElite && s.n === m.mustElite) w += 8;
     if (m && m.mustSkills && m.mustSkills.includes(s.n)) w += 5;
+    // v420.69.42: an idea bar leans toward what the idea says the rest of the bar should cover, and any bar leans
+    // toward its secondary's splash skills (1-2 skills worth bringing as that secondary) that suit its role.
+    if (m && m._ideaFill && s.tg && s.tg.fn && s.tg.fn.some(f => m._ideaFill.includes(f))) w += IDEA_FILL_W;
+    if (m && IDEAS && s.p === m.secondary) { const sp = IDEAS.splash.get(m.secondary), r = sp && sp.get(s.n); if (r && (r.has('*') || !(m.requestedRole || m.identityRole) || r.has(m.requestedRole || m.identityRole))) w += SPLASH_W; }
     // [req 2] GA need bias: while the team is short on a Team Need, skills that supply it are drawn more often, so the
     // GA builds bars around the needs instead of a pass rewriting the winning bars afterwards.
     if (m && m._needBias && m._needBias.length) { for (const pr of m._needBias) if (pr(s)) { w += NEED_BIAS_W; break; } }
@@ -6655,7 +6669,8 @@
       _heroAI: !!(settings.teamNeeds && settings.teamNeeds.heroAI),
       _favorAoe: !!(settings.teamNeeds && settings.teamNeeds.favorAoe),
       _softBackline: specX._softBackline || null, // NB-11 fix 2
-      _secFree: !!specX._secUnlocked // NB-11 fix 11: Random secondary the need top-up may swap
+      _secFree: !!specX._secUnlocked, // NB-11 fix 11: Random secondary the need top-up may swap
+      _idea: specX._idea || null, _ideaFill: specX._ideaFill || null // v420.69.42 build-idea library
     };
     ensureWeaponLine(m, null);
     return m;
@@ -7186,6 +7201,7 @@
     if (rerollOnly != null) spec = applyDefaultPhysKinds(spec, settings);
     spec.forEach((x, i) => { if (secUnlocked[i]) x._secUnlocked = true; });
     if (rerollOnly == null) spec = markSoftBackline(spec, settings, R, priRandom, secUnlocked); // NB-11 fix 2
+    spec = applyIdeas(spec, settings, R, rerollOnly, prev, opts); // v420.69.42 build-idea library
     const allegiance = (prev && prev.allegiance) ? prev.allegiance : (R() < 0.5 ? 'L' : 'K');
     const poolAlt = [];
     let members = spec.map((x, i) => {
@@ -7424,6 +7440,23 @@
     // v420.69.42: the passes above (need fills, Monk backline swaps, top-ups) can leave a bar weak after the polish.
     // Give any bar under 6 of 10 a few repairs; keep one only if it helps the bar, keeps a healer or protector in
     // its role, and doesn't lose a met team need.
+    // v420.69.42 build ideas, safety net: an idea bar that lost part of its core is a normal bar (no idea label). One
+    // that scores under 6.5 or breaks the rule check is dropped: its core stops being must-have, and generateParty
+    // builds the party again with that slot left to the normal search.
+    const ideaRetry = [];
+    trackPass('ideaCheck', () => {
+      members.forEach((m, i) => {
+        if (!m || !m._idea || m._frozen || (rerollOnly != null && i !== rerollOnly)) return;
+        const I = IDEAS && IDEAS.byId.get(m._idea);
+        const names = new Set((m.bar || []).map(k => k && k.n));
+        if (!I || !I.core.every(n => names.has(n))) { m._idea = null; return; }
+        const lin = mapBarScoreLinear(evaluateBar(Object.assign({}, m, { attrs: [] }), m.bar, teamState(members, i), members.length).score);
+        if (lin < IDEA_MIN || ruleErrN(m, m.bar, i) > 0) {
+          if (!(opts._noIdea && opts._noIdea.has(i))) ideaRetry.push(i);
+          m._idea = null; m._ideaFill = null; m.mustSkills = []; m.mustElite = null; m.forcedBar = [];
+        }
+      });
+    });
     trackPass('lateRepair', () => {
       const needsMet = () => (settings.teamNeeds && typeof teamNeedsCoverage === 'function') ? ((teamNeedsCoverage(members, settings.teamNeeds) || {}).items || []).filter(it => it.need > 0 && it.have >= it.need).length : 0;
       members.forEach((m, i) => {
@@ -7526,6 +7559,7 @@
     // v420.69.42: the rule check runs on every Generate (it only ran on restored parties), and a bar that fails it
     // can't show a top score.
     members.forEach((m, i) => { m.legality = partyMemberErrors(m, i); ruleCap(m); });
+    members.forEach(finishIdea); // v420.69.42: the idea each bar was built around, for the play guide
     { const legal = members.map((m, i) => (m.legality || []).map(x => memberLabel(i) + ': ' + x)).flat(); if (legal.length) lockWarnsPre.push('Rule check: ' + legal.join('; ') + '.'); }
     const parts = teamScoreParts(members, settings.teamNeeds);
     const team = typeof analyzeTeam === 'function' ? analyzeTeam(members) : null;
@@ -7551,13 +7585,24 @@
       members, allegiance, team, minimums, warnings, hardRes: hr,
       teamScore: parts.total, teamScoreMax: parts.max, teamCoverage: parts.coverage, teamScoreSum: parts.sum,
       needsMet: parts.needsMet, needsTotal: parts.needsTotal, needsMissing: parts.needsMissing, teamScoreLegacy: parts.legacyTotal, scoreModel: 'engine-1-10',
-      seed, heroOrder, evals, ga: { pop: popN, gens, evals, bestFit }, postGaRewrites, lockIssues, lockRepairs
+      seed, heroOrder, evals, ga: { pop: popN, gens, evals, bestFit }, postGaRewrites, lockIssues, lockRepairs, _ideaRetry: ideaRetry
     };
   }
 
   function generateParty(spec, settings, seed, prev, opts) {
     if (!(settings && settings.classicGenerate)) {
-      try { return generatePartyGA(spec, settings, seed, prev, opts); } finally { memoReset(false); }
+      try {
+        const spec0 = JSON.parse(JSON.stringify(spec || []));
+        const r = generatePartyGA(spec, settings, seed, prev, opts);
+        // v420.69.42 safety net: an idea that built a weak bar or broke the rule check is dropped, and the party is
+        // built again with that slot left to the normal search. The first try is never shown.
+        if (r && r._ideaRetry && r._ideaRetry.length && !(opts && (opts._noIdea || (opts.cancelled && opts.cancelled())))) {
+          const r2 = generatePartyGA(spec0, settings, seed == null ? null : seed + 1, prev, Object.assign({}, opts || {}, { _noIdea: new Set(r._ideaRetry) }));
+          if (r2) r2._ideaRetried = r._ideaRetry.slice();
+          return r2;
+        }
+        return r;
+      } finally { memoReset(false); }
     }
 
 
@@ -8333,6 +8378,120 @@
   }
   const poolsLoaded = () => !!POOLS;
   const poolEntries = key => (POOLS && POOLS[key]) || [];
+  // ---------- v420.69.42 build-idea library ----------
+  // data/ideas.js holds build ideas written per primary (tools/ideas/SPEC.md): an elite plus the 1-3 skills that make
+  // it work, the secondaries it suits (best first), optional skills per secondary, a main line, what the rest of the
+  // bar should cover, and a name, why and how-to-play for the guide. Splash packages are 1-2 skills worth bringing
+  // when a profession is the secondary. Most free slots are built around a fitting idea: the core becomes must-have
+  // skills and the search fills the rest (applyIdeas). The safety net (ideaCheck) drops an idea that builds a weak bar.
+  let IDEAS = null;
+  const IDEA_RATE = 0.7, IDEA_MIN = 6.5, IDEA_FILL_W = 1.2, SPLASH_W = 1.2;
+  const IDEA_FREE_ROLES = new Set(['physical', 'caster', 'control', 'support']);
+  function setIdeas(lib) {
+    IDEAS = null;
+    if (!DB || !lib) return 0;
+    const byName = new Map(); for (const s of DB.all) if (!byName.has(s.n)) byName.set(s.n, s);
+    const ok = s => !!s && !s.v && !isGenExcluded(s) && !BANNED.has(s.n);
+    const byP = new Map(), byId = new Map(), splash = new Map();
+    for (const x of (lib.ideas || [])) {
+      if (!x || !x.id || !PROFS.includes(x.p) || !Array.isArray(x.core) || byId.has(x.id)) continue;
+      const core = x.core.map(n => byName.get(n));
+      if (!core.length || core.some(k => !ok(k)) || core.filter(k => k.e).length !== 1) continue;
+      const other = [...new Set(core.filter(k => k.p !== 'Common' && k.p !== x.p).map(k => k.p))];
+      if (other.length > 1) continue;
+      const X = other[0] || null, any = Array.isArray(x.with) && x.with.includes('any');
+      const secs = X ? [X] : (any ? PROFS.filter(q => q !== x.p) : (Array.isArray(x.with) ? x.with : []).filter(q => PROFS.includes(q) && q !== x.p));
+      if (!secs.length) continue;
+      const extra = {};
+      for (const [sec, list] of Object.entries(x.extra || {})) {
+        const l = (Array.isArray(list) ? list : []).map(n => byName.get(n)).filter(k => ok(k) && !k.e && k.p === sec && !core.includes(k));
+        if (l.length && secs.includes(sec)) extra[sec] = l.slice(0, 2).map(k => ({ n: k.n, grip: k.realAttr === PRIMARY[sec] }));
+      }
+      const kinds = [...new Set(core.map(attackKind).filter(Boolean))];
+      const I = { id: String(x.id), p: x.p, role: ROLES.includes(x.role) ? x.role : null, name: String(x.name || '').slice(0, 60), why: String(x.why || '').slice(0, 260), play: String(x.play || '').slice(0, 260),
+        core: core.map(k => k.n), elite: core.find(k => k.e).n, lines: core.map(k => k.realAttr).filter(Boolean), X, any: !X && any, secs, line: x.line || null,
+        fill: (Array.isArray(x.fill) ? x.fill : []).slice(0, 4), extra, grip: core.some(k => k.p !== x.p && k.p !== 'Common' && k.realAttr === PRIMARY[k.p]), kind: kinds.length === 1 ? kinds[0] : null };
+      if (!I.role) continue;
+      byId.set(I.id, I); let a = byP.get(I.p); if (!a) byP.set(I.p, a = []); a.push(I);
+    }
+    for (const x of (lib.splash || [])) {
+      if (!x || !PROFS.includes(x.s)) continue;
+      const l = (x.skills || []).map(n => byName.get(n)).filter(k => ok(k) && !k.e && k.p === x.s);
+      let mp = splash.get(x.s); if (!mp) splash.set(x.s, mp = new Map());
+      const roles = (x.roles || []).filter(r => ROLES.includes(r));
+      for (const k of l) { const r = mp.get(k.n) || new Set(); (roles.length ? roles : ['*']).forEach(q => r.add(q)); mp.set(k.n, r); }
+    }
+    IDEAS = { byP, byId, splash, n: byId.size };
+    return IDEAS.n;
+  }
+  const ideasLoaded = () => (IDEAS ? IDEAS.n : 0);
+  // The slot score.js (tools/ideas) tests an idea with, the same way applyIdeas sets up a slot in the app.
+  function ideaSlot(x, sec) {
+    const core = (x.core || []).slice(), elite = core.find(n => { const k = DB && DB.all.find(q => q.n === n); return k && k.e; }) || null;
+    const extra = ((x.extra || {})[sec] || []).slice(0, 2);
+    return { primary: x.p, secondary: sec, preferred: x.line || null, prefSource: 'idea', _userPref: false, locked: [], buildLocked: false, allowPveOnly: false, profLocked: true, profSource: 'user',
+      requestedRole: x.role, roleSource: 'idea', mustSkills: core.concat(extra), forcedBar: [], mustElite: elite, _idea: x.id, _ideaFill: (x.fill || []).slice(0, 4) };
+  }
+  // Build ideas for free slots, after professions are drawn and before members are built. A slot is free when it has
+  // no locks, preset bar, identity, pool bar or must-have skills. The slot keeps its primary. A picked secondary stays
+  // (only ideas that suit it); a Random secondary is chosen from the idea's list, best first. A slot with no role
+  // takes the idea's role; healer, protector and minion ideas only fill slots that ask for them. A user's main line
+  // is kept (only ideas built in it). Ideas whose core already sat whole in a recently shown bar are drawn much less.
+  function applyIdeas(spec, settings, R, rerollOnly, prev, opts) {
+    if (!IDEAS || !IDEAS.n || !Array.isArray(spec) || (settings && settings.ideas === false)) return spec;
+    const skip = opts && opts._noIdea, gripOn = !(settings && settings.secMod === false);
+    const shown = ((settings && Array.isArray(settings.avoidBars)) ? settings.avoidBars : []).slice(-300).filter(Array.isArray).map(b => new Set(b));
+    const timesShown = I => { let c = 0; for (const b of shown) if (b.has(I.elite) && I.core.every(n => b.has(n))) c++; return c; };
+    const prevM = rerollOnly != null && prev && prev.members ? prev.members[rerollOnly] : null;
+    const usedElites = new Set(spec.map(x => x && x.mustElite).filter(Boolean));
+    if (rerollOnly != null && prev && prev.members) prev.members.forEach((m, i) => { if (i !== rerollOnly) ((m && m.bar) || []).forEach(k => { if (k && k.e) usedElites.add(k.n); }); });
+    const pickW = list => { let t = 0; for (const e of list) t += e[1]; let r = R() * t; for (const e of list) { r -= e[1]; if (r <= 0) return e[0]; } return list[list.length - 1][0]; };
+    return spec.map((x, i) => {
+      if (!x || (rerollOnly != null && i !== rerollOnly) || (skip && skip.has(i))) return x;
+      if (x.buildLocked || x.identity || x.mustElite || (x.mustSkills && x.mustSkills.length) || (x.forcedBar && x.forcedBar.length) || x._poolEntry) return x;
+      if ((x.locked || []).filter(Boolean).length) return x;
+      const list = IDEAS.byP.get(x.primary);
+      if (!list || !list.length || R() >= IDEA_RATE) return x;
+      let want = x.requestedRole && x.requestedRole !== 'any' && x.requestedRole !== 'random' ? x.requestedRole : (x.identityRole || null);
+      const kind = x.physKind || (want === 'melee' || want === 'ranged' ? want : null);
+      if (want === 'melee' || want === 'ranged') want = 'physical';
+      if (want === 'utility') want = 'support';
+      if (!want && x._softBackline) want = x._softBackline;
+      if (!want && x.plannedRole === 'minion') want = 'minion';
+      const secFixed = !x._secUnlocked && x.secondary && x.secondary !== RANDOM;
+      const userLine = x.preferred && (x.prefSource === 'user' || x._userPref) ? x.preferred : null;
+      const cands = [];
+      for (const I of list) {
+        if (want ? I.role !== want : !IDEA_FREE_ROLES.has(I.role)) continue;
+        if (kind && I.kind && I.kind !== kind) continue;
+        if ((prevM && prevM._idea === I.id) || usedElites.has(I.elite) || (I.grip && !gripOn)) continue;
+        if (secFixed && (x.secondary === 'None' ? !!I.X : !I.secs.includes(x.secondary))) continue;
+        if (userLine && I.line !== userLine && !I.lines.includes(userLine)) continue;
+        let w = 1 / (1 + 4 * timesShown(I));
+        if (RECENT && RECENT.has(I.elite)) w *= 0.2;
+        cands.push([I, w]);
+      }
+      if (!cands.length) return x;
+      const I = pickW(cands);
+      let sec = x.secondary;
+      if (!secFixed) sec = I.X || (I.any && sec && sec !== RANDOM && sec !== 'None' && sec !== x.primary ? sec : pickW(I.secs.map((q, k) => [q, 1 / (1 + 0.5 * k)])));
+      if (!sec || sec === x.primary) return x;
+      const extra = (I.extra[sec] || []).filter(e => gripOn || !e.grip).map(e => e.n);
+      usedElites.add(I.elite);
+      const y = Object.assign({}, x, { secondary: sec, mustSkills: I.core.concat(extra), forcedBar: [], mustElite: I.elite, _idea: I.id, _ideaFill: I.fill.slice(), _secUnlocked: false });
+      if (!userLine) { y.preferred = I.line; y.prefSource = 'idea'; y._userPref = false; }
+      if (!want) { y.requestedRole = I.role; y.roleSource = 'idea'; }
+      return y;
+    });
+  }
+  // The idea a finished bar was built around, for the play guide; none when the search dropped part of its core.
+  function finishIdea(m) {
+    if (!m) return;
+    const I = m._idea && IDEAS ? IDEAS.byId.get(m._idea) : null;
+    const names = new Set(((m && m.bar) || []).map(k => k && k.n));
+    if (!I || !I.core.every(n => names.has(n))) { m._idea = null; m.idea = null; return; }
+    m.idea = { id: I.id, name: I.name, why: I.why, play: I.play, core: I.core.slice() };
+  }
   function normPools(p) {
     if (!p) return null;
     const out = {}; if (Array.isArray(p)) p.forEach(k => { out[k] = true; }); else POOL_KEYS.forEach(k => { out[k] = !!p[k]; });
@@ -8847,5 +9006,5 @@
   function setQualityGen(v) { QUALITY_GEN = !!v; return QUALITY_GEN; }
   return { _internal: { buildBar: (...a) => buildBar(...a), addScore: (...a) => addScore(...a), teamState: (...a) => teamState(...a), enforcePet: (...a) => enforcePet(...a), enforceStances: (...a) => enforceStances(...a), chooseWeapon: (...a) => chooseWeapon(...a), isMinionMaking, reseatLocks, parseLockItems, cloneFrozen }, FOCUS, INSIGNIA, isSpiritSkill, skillRoles, countRoleSkills, isMinionMaster, isMinionMaking, isMinionUpkeep, slotIsPinned, assignCountNeeds, assignMonkBackline, slotCanBeMonkRole, detectHealerProtectorConflict, detectTeamNeedConflicts, applyReservedRoleTags, qualifiesNeed, qualifiesHealer, qualifiesProtector, TEAM_NEED_DEFS, attachNeedMetTags, isMinionMaster, chooseWeapon, needsPet, roleNeeds, prefOK, prefCount, PREF_MIN, SECMOD_EFFECT, PROFS, ABBR, PRIMARY, PRIMARY_EFFECT, ROLES, ROLE_LABEL, HEROES, HERO_LIMIT_DEFAULT, init, generateParty, generatePartyGA, hiddenSeed, validateBar, validateParty, pvCompositions: (...a) => pvCompositions(...a), pvValidComps: (...a) => pvValidComps(...a), PV, mapBarScore, mapBarScoreLinear, teamScoreMax, teamScoreParts, teamNeedsChip, scoreMember, coverageReward, ATTR_TABLE, GA, TEAM_NEED_PRESETS, CORE_PRESETS, MORE_PRESETS, scaledPresetNeeds, presetIdentities, applyPresetIdentities, forceExactTeamNeeds, alsoRolesOf, alsoRoleSkillOK, alsoRoleCount, isDedicatedControl, enforceExactRoleCounts, coerceLockPlan, evaluateBar, chainInfo, fit, analyzeTeam, effectiveRank, describe, titleRank, checkHeroLimits, rng, pool, isStanceSkill, wantsStance, stanceWhy, skillById, hydrateMember, hydrateParty, snapshotMember, validateLocks, isLocked, isBuildLocked, findNamedSkill, parseLockItems, reseatLocks, skillDamageTypes, skillDirectDamage, skillEfficiency, barDamageProfile, energyBudget, energyRating, barCombos, partyDamageMix, isDefenseOrUtility, attachQuality, setQualityGen,
     skillTypeOf, skillSubtypeOf, hasEffect, hasMech, pickArchetype, typeDiversityCap: diversityCap, skillTypeFromT, isRes, isHardRes, hardResReachable, ROLE_FLOOR, ROLE_TARGET, roleFloorOK, roleFloorShort, roleFitCount, barRole, isRealAllyHeal, isRealAllyProt, roleSkillOK, roleSkillCount, barUsedAttrs, drawMemberSetup, legalMainAttrs, SPIRIT_SPAM_MIN, isSpiritSpammer, cardRoleOf, HERO_PROF_ORDER, heroSortBucket, orderPartyHeroes, backlineSlots, HERO_ROLE_ORDER, heroRoleBucket, HERO_LINE_ORDER, heroLineBucket, ROLE_PICKER, isGenExcluded, resUaCombined, detectForceUAPlacement, normalizeSpecPairs, clampPartySpec, sanitizeSpecPrefs, isEnergySkill, isUnfundedProfessionSkill, attrCoveredByHandle, investedRank, qualifiesSpirits, effectiveTeamNeeds, presetIdentityQueue, enforceLocksFinal, analyzedRole, finalizeTeam, upkeepPips, basePips, netRegenPips, hasEnergyAnswer, upkeepIssue, displayRole, roleLabelOf, physKindOf, attackKind, normalizePhysRoles, reorderHeroes, applyHeroOrder, remapLabelsAfterOrder, isBanned, BANNED, resolveRandomProfessions, applyDefaultPhysKinds, hardResCount, hardResStatus, hardResTarget, MIN_HARD_RES, mergeTeamNeeds, teamNeedsCoverage, playGuide, damageMixHave, MAX_PVE, memberLabel, memberShort, memberRole, skillLegalityErrors, attributeLegalityErrors, partyMemberErrors, partyWarnings, importTemplate, eliteOptions, replaceElite, skillOptions, replaceSkill, retuneLeftoverLine, mainAttrNotes,
-    POOL_KEYS, POOL_LABEL, normSkillName, matchSkillName, suggestRole, poolShell, repairPoolBar, finishPoolMember, setPools, poolsLoaded, poolEntries, barFeatures, FEATURE_KEYS, barStyle, setupPayoff, setupPayoffs, usesGrip, tagSynergy, setSkillPrior, buildSkillPrior, evaluateBarLegacy, setLegacyScoring, SCORE_W, normPools, poolEntryFits, choosePoolBars, solveAttributes: (...a) => solveAttributes(...a) };
+    POOL_KEYS, POOL_LABEL, normSkillName, matchSkillName, suggestRole, poolShell, repairPoolBar, finishPoolMember, setPools, poolsLoaded, poolEntries, setIdeas, ideasLoaded, ideaSlot, barFeatures, FEATURE_KEYS, barStyle, setupPayoff, setupPayoffs, usesGrip, tagSynergy, setSkillPrior, buildSkillPrior, evaluateBarLegacy, setLegacyScoring, SCORE_W, normPools, poolEntryFits, choosePoolBars, solveAttributes: (...a) => solveAttributes(...a) };
 });

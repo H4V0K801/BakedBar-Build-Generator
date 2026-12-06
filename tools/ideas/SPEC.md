@@ -190,6 +190,11 @@ spirit_buff, spirit_def, spirit_dmg, spirit_util, summon, trap, unblockable, wea
 **Paragon and Dervish** have only 15 elites: use `node elites.js <Profession> 12` for agents 01-12 (about 14 ideas
 each), and agents 13-18 for secondary elites (about 12 each, split the 9 secondaries between them).
 
+**Save as you go.** Usage limits can stop a thread mid-run, and work that only lives in an agent's head is lost.
+Each agent writes its part file after every 3 ideas (the whole file each time, so it is always valid JSON), and
+when an agent restarts it reads its part file first and continues from there. Run only as many agents at once as
+the thread can finish before a limit: start with about 5, and start the next agents as those finish.
+
 Give every agent this spec, its skill sheets (its own profession, Common, and the secondaries it uses) and its
 elite group. Each agent's part must pass both checks before it hands back:
 
