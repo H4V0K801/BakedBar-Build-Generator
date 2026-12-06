@@ -274,6 +274,9 @@
     if (net === 0 && !hasEnergyAnswer(bar)) return { level: 'warn', net, text: 'energy regeneration stalls at 0 pips (' + upkeepPips(bar) + ' maintained enchantments) with no energy answer' };
     return null;
   }
+  // v420.69.42: per-profession strength calibration. Skills that community-proven bars use were rated about this much
+  // lower (or higher) than the average for their profession's batch of ratings, so the ratings are shifted to match.
+  const POW_CAL = { Ranger: 0.44, Paragon: 0.44, Warrior: 0.25, Elementalist: 0.15, Assassin: 0.02, Dervish: 0.05, Monk: 0.06, Mesmer: -0.16, Ritualist: -0.17, Necromancer: -0.18 };
   function init(skills, opts) {
     opts = opts || {};
     DB = { all: [], byProf: {} };
@@ -297,7 +300,7 @@
       k.hard = HARD_RE.filter(([re]) => re.test(s.d)).map(x => x[1]);
       k.co = s.co.filter(x => !(x === 'hexed' && k.f.has('hex_removal')) && !(x === 'any_condition' && k.f.has('condition_removal')));
       k.load = (s.en || 0) / Math.max(s.rc || 0, 4) + (chargesUpkeep(s) ? 0.33 : 0);
-      k.tg = s.tg || null; k.pow = s.tg ? s.tg.pow : 2.5; // v420.69.42 synergy tags (data/tags.js)
+      k.tg = s.tg || null; k.pow = s.tg ? Math.max(1, Math.min(5, s.tg.pow + (POW_CAL[s.p] || 0))) : 2.5; // v420.69.42 synergy tags (data/tags.js), calibrated
       DB.all.push(k); (DB.byProf[s.p] = DB.byProf[s.p] || []).push(k);
     }
     DB.byId = new Map();
@@ -570,7 +573,10 @@
     const incParts = ['start ' + Math.round(maxE), pips + ' pips +' + Math.round(regen)];
     if (hasAttrAccess(m, 'Soul Reaping')) {
       const sr = (m.secMod === 'Soul Reaping' && !(m.attrs && m.attrs.some(a => a[0] === 'Soul Reaping' && a[1] > 0))) ? 5 : guessRank(m, 'Soul Reaping');
-      const got = 2 * sr;
+      // Soul Reaping triggers on nearby deaths, at most 3 times per 15 s. Minions dying (and being re-raised) give a
+      // minion master about one more trigger per fight than other bars get (v420.69.42).
+      const triggers = bar.some(x => x && typeof isMinionMaking === 'function' && isMinionMaking(x)) ? 3 : 2;
+      const got = triggers * sr;
       income += got; incParts.push('Soul Reaping +' + got);
     }
     if (hasAttrAccess(m, 'Leadership')) {
@@ -5856,8 +5862,8 @@
     // This only changes what the generator tries; the score still decides what is kept.
     if (RECENT && RECENT.has(s.n) && !(m && ((m.mustSkills && m.mustSkills.includes(s.n)) || m.mustElite === s.n))) w *= RECENT_W;
     if (s.tg) {
-      w *= POW_W[s.pow] || 1;
-      if (SKILL_PRIOR && !SKILL_PRIOR.get(s) && s.pow >= 3) w *= GEM_W;
+      w *= powW(s.pow);
+      if (SKILL_PRIOR && !SKILL_PRIOR.get(s) && s.pow >= 2.5) w *= GEM_W;
       if (m && !m.leader && s.tg.ai === 'poor') w *= 0.6;
       if (m && m._theme && s.tg.theme.includes(m._theme)) {
         // lean into the style, but don't let it drag in extra attribute lines
@@ -5873,6 +5879,7 @@
     return w;
   }
   const POW_W = [1, 0.45, 0.9, 1.15, 1.4, 1.6], GEM_W = 1.5, THEME_W = 2.2, PAIR_W = 1.2;
+  function powW(p) { const i = Math.max(1, Math.min(4, Math.floor(p))), t = Math.max(0, Math.min(1, p - i)); return POW_W[i] + (POW_W[Math.min(5, i + 1)] - POW_W[i]) * t; }
   // Skills on screen from the last Generate are drawn less often, so pressing Generate again gives new bars.
   let RECENT = null, RECENT_PRI = null; const RECENT_W = 0.25;
   // A style for a generated bar: one tag theme its professions can fill with decent skills that fit its role.
@@ -5881,7 +5888,7 @@
     const rk = THEME_ROLE[m.requestedRole || m.identityRole || m.plannedRole] || null;
     const cnt = new Map();
     for (const s of P) {
-      if (!s.tg || s.pow < 3 || (s.p !== m.primary && s.p !== m.secondary)) continue;
+      if (!s.tg || s.pow < 2.5 || (s.p !== m.primary && s.p !== m.secondary)) continue;
       if (rk && !rk.some(r => s.tg.roles[r])) continue;
       for (const t of s.tg.theme) cnt.set(t, (cnt.get(t) || 0) + 1);
     }
@@ -6038,13 +6045,17 @@
     KEY_CACHE = EVAL_MEMO ? new WeakMap() : null;
     try { return fitnessTeamRaw(members, settings); } finally { KEY_CACHE = null; }
   }
+  const UNSET_PEN = 0.6; // search-only cost (in 1-10 bar points) per skill that nothing on the bar or team sets up
   function fitnessTeamRaw(members, settings) {
     let pen = 0, sum = 0;
     members.forEach(m => { const r = gaFinalRole(m); if (r && r !== m.role) m.role = r; });
     members.forEach((m, i) => {
       if ((m.bar || []).length !== 8 || (m.bar || []).some(s => !s)) pen += 40;
       const ev = evaluateBar(m, m.bar || [], teamState(members, i), members.length);
-      sum += mapBarScoreLinear(ev.score);
+      const lin = mapBarScoreLinear(ev.score);
+      sum += lin;
+      if (lin < 5 && !m._frozen) pen += (5 - lin) * 2; // v420.69.42: one very weak bar costs more than the team average shows
+      if (ev.unset && !m._frozen) pen += UNSET_PEN * Math.min(3, ev.unset); // search-only nudge: a skill nothing sets up (the shown score is unchanged)
       const want = m.requestedRole;
       if (want && ROLE_FLOOR[want] && !roleFloorOK(m.bar, want)) pen += 16;
       if (m.mustElite && !(m.bar || []).some(s => s && s.n === m.mustElite)) pen += 18;
@@ -6061,6 +6072,7 @@
         if (n < 3) pen += 5 * (3 - n);
       }
       if ((m.identity === 'minion' || m.identity === 'discord_mm' || m.requestedRole === 'minion') && !isMinionMaster(m)) pen += 16;
+      else if (m.plannedRole === 'minion' && m.primary === 'Necromancer' && !m.requestedRole && !isMinionMaster(m)) pen += 6; // soft: a planned minion master may still become something better
       if (m.physKind && (m.role !== 'physical' || physKindOf(m) !== m.physKind)) pen += 12;
       if (m._userPref && m.preferredMainAttr) {
         const pn = (m.bar || []).filter(s => s && s.realAttr === m.preferredMainAttr).length;
@@ -6209,6 +6221,24 @@
   }
   // v420.69.42 polish: replace the bar's weakest slot (a lone skill in a 4th attribute line, a payoff nothing sets up,
   // a weak skill, a dead chain skill) with the best of a few legal candidates, judged by the bar's own score.
+  // Conditional skills (old-style states) whose condition nothing on the bar or team sets up, by name.
+  function coUnmetSkills(bar, ts) {
+    const made = new Set(); for (const s of bar) for (const st of s.pr) made.add(st);
+    const anyCond = COMBO_COND_STATES.some(c => made.has(c)) || bar.some(s => s.f.has('condition_apply'));
+    const out = [];
+    for (const s of bar) for (const st of s.co) {
+      if (STATE_SKIP.has(st)) continue;
+      if (st === 'any_condition') { if (!anyCond && !(ts && COMBO_COND_STATES.some(c => ts.pr.get(c)))) out.push([s, st]); continue; }
+      if (st === 'self_enchanted') { if (!bar.some(x => x !== s && x.f.has('enchantment') && (x.f.has('self_only') || x.pr.includes('dervish_enchant')))) out.push([s, st]); continue; }
+      if (!TEAM_STATES.has(st)) continue;
+      if (!made.has(st) && !(ts && ts.pr.get(st))) out.push([s, st]);
+    }
+    return out;
+  }
+  // v420.69.42 polish: improve one slot of a bar, judged by the bar's own score. Modes, tried in random order until
+  // one helps: weak (a lone skill in a 4th line, a weak skill, an energy hog), stance (a fighter with no stance),
+  // setup (add a skill that sets up a payoff nothing sets up), synergy (add a payoff the bar already sets up), and
+  // energy (swap the costliest skill for a cheaper one or an energy skill on an energy-starved bar).
   function repairMember(m, R, plan, allegiance, getPool, ts, size) {
     if (!m || m._frozen || !(m.bar || []).length) return null;
     const bar = m.bar.slice();
@@ -6216,47 +6246,115 @@
     const free = bar.map((s, i) => i).filter(i => bar[i] && !lockNames.has(bar[i].n) && !(m.mustSkills || []).includes(bar[i].n) && bar[i].n !== m.mustElite);
     if (!free.length) return null;
     const lineN = new Map(); for (const s of bar) if (s && s.realAttr) lineN.set(s.realAttr, (lineN.get(s.realAttr) || 0) + 1);
-    const miss = new Set(tagSynergy(bar, ts).miss);
+    const tsy = tagSynergy(bar, ts);
+    const miss = new Set(tsy.miss);
+    const coMiss = coUnmetSkills(bar, ts); const coMissN = new Set(coMiss.map(x => x[0].n));
     let hog = null;
     { const er = energyRating(m, bar, size); if (er && er.rating === 'burst') { const ne = bar.filter(x => x && !x.e && (x.en || 0) > 0); if (ne.length) hog = ne.reduce((a, b) => ((b.load || 0) > (a.load || 0) ? b : a)); } }
     const bad = i => { const s = bar[i]; let b = 0;
       if (lineN.size > 3 && s.realAttr && lineN.get(s.realAttr) === 1) b += 3;
-      if (miss.has(s.n)) b += 2;
-      if (s.pow <= 1) b += 2; else if (s.pow === 2) b += 0.5;
+      if (miss.has(s.n) || coMissN.has(s.n)) b += 2;
+      if (s.pow < 1.5) b += 2; else if (s.pow < 2.5) b += 0.5;
       if (hog && s === hog) b += 1.5;
       if (s.e) b -= 1.5; // elites are swapped only when clearly bad
       return b; };
-    const ranked = free.map(i => [i, bad(i)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
-    // a martial bar with no stance: swap its weakest non-elite skill for a stance
-    const stanceMode = (m.role === 'physical' || m.role === 'melee' || m.role === 'ranged') && !bar.some(isStanceSkill) && (!ranked.length || R() < 0.5);
-    let slot;
-    if (stanceMode) { const ne = free.filter(i => !bar[i].e).sort((a, b) => (bar[a].pow - bar[b].pow) || (bad(b) - bad(a))); if (!ne.length) return null; slot = ne[0]; }
-    else if (ranked.length) slot = ranked[0][0];
-    else return null;
-    const old = bar[slot];
-    const rest = bar.filter((_, j) => j !== slot);
+    // weakest non-elite slot that isn't part of a working setup -> payoff pair
+    const g = tagGivesOf(bar);
+    const pairPart = s => (s.tg && s.tg.needs.some(n => g.has(n) && !TAG_FIGHT.has(n))) || bar.some(x => x !== s && x.tg && x.tg.needs.some(n => tagGives(s).has(n) && !TAG_FIGHT.has(n)));
+    const weakest = (avoid) => { const ne = free.filter(i => !bar[i].e && !(avoid && avoid.has(bar[i].n))).sort((a, b) => ((pairPart(bar[a]) ? 1 : 0) - (pairPart(bar[b]) ? 1 : 0)) || (bar[a].pow - bar[b].pow) || (bad(b) - bad(a))); return ne.length ? ne[0] : -1; };
     const P = (getPool || getDefaultPool)(m, allegiance);
     const mainLines = new Set([...lineN.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]));
-    const cands = [];
-    const src = stanceMode ? P.filter(isStanceSkill) : P;
-    for (let t = 0; t < 60 && cands.length < 6; t++) {
-      const s = src[(R() * src.length) | 0];
-      if (!s || s === old || cands.includes(s) || !!s.e !== !!old.e || rest.includes(s)) continue;
-      if (stanceMode && !isStanceSkill(s)) continue;
-      if (RECENT && RECENT.has(s.n) && t < 40) continue; // keep repairs from pulling last Generate's skills back in
-      if (s.realAttr && !mainLines.has(s.realAttr) && lineN.size >= 3) continue;
-      if (!legalAdd(m, rest, s, allegiance)) continue;
-      cands.push(s);
+    const martial = m.role === 'physical' || m.role === 'melee' || m.role === 'ranged';
+    const modes = [];
+    const ranked = free.map(i => [i, bad(i)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    if (ranked.length) modes.push('weak');
+    if (martial && !bar.some(isStanceSkill)) modes.push('stance', 'stance');
+    const missNeeds = [];
+    for (const s of bar) if (s.tg && miss.has(s.n)) for (const n of s.tg.needs) if (!TAG_FIGHT.has(n) && !tagNeedMet(n, s, bar, tagGivesOf(bar, s), ts)) missNeeds.push(n);
+    const coNeeds = coMiss.map(x => x[1]);
+    if (missNeeds.length || coNeeds.length) modes.push('setup', 'setup', 'payoff');
+    if (tsy.syn === 0) modes.push('synergy');
+    if (hog) modes.push('energy');
+    for (let j = modes.length - 1; j > 0; j--) { const r = Math.floor(R() * (j + 1)) % (j + 1); const t = modes[j]; modes[j] = modes[r]; modes[r] = t; }
+    if (modes.includes('setup') && R() < 0.6) modes.unshift('setup'); // a payoff nothing sets up is tried first most of the time
+    const score = b => { const ev = evaluateBar(m, b, ts, size); return ev.score - UNSET_PEN * (GA.rawScoreHi - GA.rawScoreLo) / 9 * Math.min(3, ev.unset || 0); };
+    const base = score(bar);
+    // A scattered bar (5+ attribute lines, or a weak 4-line bar) can't be fixed one slot at a time: every single swap would still leave
+    // 5 lines, which legalAdd refuses. Keep the three strongest lines (the elite's line first), take out the free
+    // skills in the other lines, and refill those slots from the kept lines or no-attribute skills.
+    if (lineN.size > 4 || (lineN.size === 4 && mapBarScoreLinear(base) < 6.5)) {
+      const el = bar.find(x => x && x.e);
+      const lineRank = a => (lineN.get(a) || 0) * 10 + (el && el.realAttr === a ? 15 : 0) + (m.preferredMainAttr === a ? 5 : 0) + (PRIMARY[m.primary] === a ? 3 : 0) + bar.reduce((t, x) => t + (x && x.realAttr === a ? x.pow : 0), 0) * 0.1;
+      const keep = new Set([...lineN.keys()].sort((a, b) => lineRank(b) - lineRank(a)).slice(0, 3));
+      const drop = free.filter(i => bar[i].realAttr && !keep.has(bar[i].realAttr) && !bar[i].e);
+      const stuck = bar.some((x, i) => x && x.realAttr && !keep.has(x.realAttr) && !drop.includes(i));
+      if (drop.length && !stuck) {
+        const nb = bar.slice();
+        let ok = true;
+        for (const slot of drop) {
+          const part = nb.filter((x, j) => j !== slot && !(drop.includes(j) && nb[j] === bar[j]));
+          const cands = [];
+          for (let t = 0; t < 200 && cands.length < 6; t++) {
+            const c = P[(R() * P.length) | 0];
+            if (!c || c.e || cands.includes(c) || nb.includes(c)) continue;
+            if (c.realAttr && !keep.has(c.realAttr)) continue;
+            if (RECENT && RECENT.has(c.n) && t < 120) continue;
+            if (!legalAdd(m, part, c, allegiance)) continue;
+            cands.push(c);
+          }
+          if (!cands.length) for (const c of P) { if (cands.length >= 4) break; if (!c.e && !nb.includes(c) && (!c.realAttr || keep.has(c.realAttr)) && legalAdd(m, part, c, allegiance)) cands.push(c); }
+          if (!cands.length) { ok = false; break; }
+          let bs = null, bv = -Infinity;
+          for (const c of cands) { const b = nb.slice(); b[slot] = c; const v = score(b); if (v > bv) { bv = v; bs = c; } }
+          nb[slot] = bs;
+        }
+        if (ok && score(nb) > base) {
+          const out = cloneMember(m);
+          out.bar = legalizeBar(out, nb, plan, allegiance, R, getPool);
+          out.role = barRole(out.bar);
+          return out;
+        }
+      }
     }
-    if (!cands.length) return null;
-    const score = b => evaluateBar(m, b, ts, size).score;
-    let bestBar = null, bestS = score(bar);
-    for (const s of cands) { const b = bar.slice(); b[slot] = s; const v = score(b); if (v > bestS) { bestS = v; bestBar = b; } }
-    if (!bestBar) return null;
-    const out = cloneMember(m);
-    out.bar = legalizeBar(out, bestBar, plan, allegiance, R, getPool);
-    out.role = barRole(out.bar);
-    return out;
+    const tried = new Set();
+    for (const mode of modes) {
+      if (tried.has(mode)) continue; tried.add(mode);
+      let slot = -1, want = null;
+      if (mode === 'weak') slot = ranked[0][0];
+      else if (mode === 'stance' || mode === 'synergy') slot = weakest();
+      else if (mode === 'setup') { slot = weakest(new Set([...miss, ...coMissN])); }
+      else if (mode === 'energy') slot = bar.indexOf(hog);
+      else if (mode === 'payoff') { const pi = free.filter(i => !bar[i].e && (miss.has(bar[i].n) || coMissN.has(bar[i].n))); slot = pi.length ? pi[(R() * pi.length) | 0] : -1; }
+      if (slot < 0 || !free.includes(slot)) continue;
+      const old = bar[slot];
+      const rest = bar.filter((_, j) => j !== slot);
+      const restG = tagGivesOf(rest);
+      if (mode === 'stance') want = s => isStanceSkill(s);
+      else if (mode === 'setup') want = s => (missNeeds.length && missNeeds.some(n => tagGives(s).has(n))) || (coNeeds.length && coNeeds.some(st => st === 'any_condition' ? COMBO_COND_STATES.some(c => s.pr.includes(c)) || s.f.has('condition_apply') : s.pr.includes(st)));
+      else if (mode === 'synergy') want = s => !!(s.tg && s.tg.needs.some(n => !TAG_FIGHT.has(n) && restG.has(n))) || rest.some(x => x.tg && x.tg.needs.some(n => !TAG_FIGHT.has(n) && tagGives(s).has(n)));
+      else if (mode === 'energy') want = s => (s.en || 0) < (old.en || 0) || !!(s.tg && (s.tg.fn.includes('e_gain_self') || s.tg.fn.includes('e_cost_cut')));
+      // filter first: a wanted kind of skill (a setup for this payoff, a stance) can be 1 in 50 of the pool
+      const src = want ? P.filter(s => s !== old && !!s.e === !!old.e && want(s)) : P;
+      if (!src.length) continue;
+      const cands = [];
+      for (let t = 0; t < 120 && cands.length < 6; t++) {
+        const s = src[(R() * src.length) | 0];
+        if (!s || s === old || cands.includes(s) || !!s.e !== !!old.e || rest.includes(s)) continue;
+        if (want && !want(s)) continue;
+        if (RECENT && RECENT.has(s.n) && t < 80) continue; // keep repairs from pulling last Generate's skills back in
+        if (s.realAttr && !mainLines.has(s.realAttr) && lineN.size >= 3) continue;
+        if (!legalAdd(m, rest, s, allegiance)) continue;
+        cands.push(s);
+      }
+      let bestBar = null, bestS = base;
+      for (const s of cands) { const b = bar.slice(); b[slot] = s; const v = score(b); if (v > bestS) { bestS = v; bestBar = b; } }
+      if (!bestBar) continue;
+      const out = cloneMember(m);
+      out.bar = legalizeBar(out, bestBar, plan, allegiance, R, getPool);
+      out.role = barRole(out.bar);
+      return out;
+    }
+    return null;
   }
   function crossoverTeam(a, b, R, plans, allegiance, spec, getPool) {
     const child = a.map(m => { const x = cloneMember(m); if (m._frozen) x._frozen = true; return x; });
@@ -6957,7 +7055,8 @@
       if (!P) { P = getDefaultPool(m, allg); poolMemo.set(key, P); }
       return P;
     };
-    const mmSeed = Math.max(((settings.teamNeeds || {}).damage || {}).minions | 0, (settings.minimums || {}).minionMasters | 0) > 0;
+    const mmSeed = Math.max(((settings.teamNeeds || {}).damage || {}).minions | 0, (settings.minimums || {}).minionMasters | 0) > 0
+      || members.some(m => m && m.plannedRole === 'minion' && m.primary === 'Necromancer'); // v420.69.42: random-mix minion slots
     // [req 2] Needs drive the GA from generation 0: half of the first population is drawn with every requested
     // skill need biased in, and every child is mutated with a bias toward the needs it is still short on.
     const allNeedPreds = unmetNeedPreds([], settings.teamNeeds, true);
@@ -7027,7 +7126,7 @@
           if (!m || m._frozen || isBuildLocked(m) || (rerollOnly != null && i !== rerollOnly)) continue;
           // first a targeted repair of the bar's weakest slot, then random single-member tries
           { let fixed = false;
-            for (let rep = 0; rep < 4; rep++) { // keep repairing this bar while each repair helps the team
+            for (let rep = 0; rep < 6; rep++) { // keep repairing this bar while each repair helps the team
               const cur = best[i];
               const c = repairMember(cur, R, plans[i], allegiance, getPool, teamState(best, i), best.length);
               if (!c) break;
@@ -7135,6 +7234,31 @@
         trackPass('topUpSkillNeeds2', () => topUpSkillNeeds(members, settings, allegiance, frozen, getPool, rerollOnly));
       }
     }
+    // v420.69.42: the passes above (need fills, Monk backline swaps, top-ups) can leave a bar weak after the polish.
+    // Give any bar under 6 of 10 a few repairs; keep one only if it helps the bar, keeps a healer or protector in
+    // its role, and doesn't lose a met team need.
+    trackPass('lateRepair', () => {
+      const needsMet = () => (settings.teamNeeds && typeof teamNeedsCoverage === 'function') ? ((teamNeedsCoverage(members, settings.teamNeeds) || {}).items || []).filter(it => it.need > 0 && it.have >= it.need).length : 0;
+      members.forEach((m, i) => {
+        if (rerollOnly != null && i !== rerollOnly) return;
+        if (!m || !m.bar || m.bar.length !== 8 || (frozen && frozen.has(i)) || isBuildLocked(m) || m._frozen || m._forceUA || (m.forcedBar && m.forcedBar.length)) return;
+        const size = members.length, ts = teamState(members, i);
+        const bare = x => Object.assign({}, x, { attrs: [] });
+        if (mapBarScoreLinear(evaluateBar(bare(m), m.bar, ts, size).score) >= 6) return;
+        const n0 = needsMet();
+        let cur = m;
+        for (let k = 0; k < 4; k++) {
+          const c = repairMember(bare(cur), R, plans[i], allegiance, getPool, ts, size);
+          if (!c) break;
+          if ((cur.role === 'healer' || cur.role === 'protector') && !roleFloorOK(c.bar, cur.role)) break;
+          c.role = cur.role;
+          members[i] = c;
+          if (needsMet() < n0) { members[i] = cur; break; }
+          cur = c;
+        }
+        if (cur !== m) { try { finalize(cur, allegiance, settings); } catch (e) { /* keep */ } }
+      });
+    });
     if (typeof applyReservedRoleTags === 'function') applyReservedRoleTags(members);
     const arranged = finalizeTeam(members, rerollOnly != null ? Object.assign({}, settings, { pinHeroOrder: true }) : settings); // v31: relabel to the analyzed role, then role / backline order
     members = arranged.members;
@@ -8371,8 +8495,9 @@
     const pw = bar.filter(s => !s.e).map(s => (s.pow - 1) / 4);
     f.powAvg = pw.length ? pw.reduce((a, b) => a + b, 0) / pw.length : 0.4;
     f.elitePow = el ? (el.pow - 1) / 4 : 0;
-    f.powLow = bar.filter(s => s.pow <= 1).length / n;
-    f.powHigh = Math.min(3, bar.filter(s => s.pow >= 4).length) / 3;
+    // smooth, so the per-profession calibration counts: a 3.4 skill is partly 'high', a 1.6 skill partly 'weak'
+    f.powLow = bar.reduce((a, s) => a + Math.max(0, Math.min(1, 2 - s.pow)), 0) / n;
+    f.powHigh = Math.min(3, bar.reduce((a, s) => a + Math.max(0, Math.min(1, s.pow - 3)), 0)) / 3;
     const tsy = tagSynergy(bar, ts);
     f.tsyn = Math.min(tsy.syn, 4) / 4; f.tunmet = Math.min(tsy.unmet, 3) / 3;
     const rk = TAG_ROLE[role] || [];
@@ -8386,10 +8511,10 @@
 
   // Fitted weights (bench/fit.js, 5-fold cross-validated on 851 community bars vs random, same-line and damaged bars).
   // Popularity is NOT a feature: a skill's strength comes from its tag rating, so unused-but-strong skills score fairly.
-  const SCORE_W = {"core": 1.756, "fit": 1.434, "eliteFit": 0.046, "elitePrimary": 0.439, "eliteMainLine": 1.069, "lines2": 1.618, "lines4": -1.158, "topLine": 1.287, "energy": 0.855, "energyNeg": -0.418, "syn": 0.104, "combos": 0.449, "dead": -0.876, "res1": 0.35, "res2": -0.306, "stance0": -0.346, "unmet": -0.101, "offRoleAttack": -0.547, "adrenOff": -0.321, "secShare": -0.426, "energyMgmt": 0.816, "ias": 0.511, "aoe": 0.205, "powAvg": 1.671, "elitePow": 1.717, "powLow": -0.831, "powHigh": 1.723, "tsyn": 0.774, "tunmet": -1.054, "troles": 1.344, "ttheme": 0.824};
+  const SCORE_W = {"core": 1.723, "fit": 1.396, "eliteFit": 0.057, "elitePrimary": 0.435, "eliteMainLine": 1.055, "lines2": 1.631, "lines4": -1.17, "topLine": 1.279, "energy": 0.845, "energyNeg": -0.404, "syn": 0.121, "combos": 0.397, "dead": -0.878, "res1": 0.337, "res2": -0.306, "stance0": -0.377, "unmet": -0.097, "offRoleAttack": -0.581, "adrenOff": -0.323, "secShare": -0.424, "energyMgmt": 0.806, "ias": 0.537, "aoe": 0.235, "powAvg": 1.583, "elitePow": 1.685, "powLow": -0.922, "powHigh": 1.99, "tsyn": 0.779, "tunmet": -1.04, "troles": 1.313, "ttheme": 0.813};
   // How many of 851 community bars bring each skill (by skill id). Used only as a "proven skill" signal.
   const SKILL_PRIOR_COUNTS = {"1":8,"6":13,"8":5,"9":1,"10":1,"15":1,"17":10,"19":4,"22":2,"23":12,"25":68,"26":32,"27":14,"28":6,"29":1,"33":1,"34":10,"36":26,"38":4,"39":36,"40":3,"41":21,"43":14,"44":2,"45":2,"46":4,"47":21,"49":3,"50":21,"52":10,"53":2,"55":3,"57":58,"59":7,"61":7,"63":15,"65":7,"67":37,"68":31,"69":3,"73":3,"74":13,"75":40,"77":8,"78":5,"80":1,"83":1,"84":11,"85":14,"92":4,"93":1,"95":6,"97":3,"98":2,"99":3,"101":18,"103":3,"104":16,"105":1,"108":1,"109":5,"111":9,"114":11,"115":5,"116":11,"118":18,"119":21,"120":8,"121":6,"123":3,"124":1,"127":12,"129":1,"131":1,"134":9,"135":2,"136":1,"137":2,"139":2,"141":1,"143":6,"144":2,"145":2,"147":7,"148":5,"150":23,"152":5,"157":3,"159":8,"163":2,"164":6,"165":10,"166":1,"167":2,"169":4,"170":2,"171":1,"172":2,"174":2,"176":3,"179":6,"180":33,"181":16,"182":1,"184":10,"185":1,"186":5,"187":4,"188":4,"189":10,"191":1,"192":4,"193":2,"194":1,"195":2,"197":1,"198":1,"199":1,"200":16,"201":1,"202":5,"203":2,"205":1,"217":1,"218":7,"219":2,"221":1,"222":9,"223":5,"225":6,"227":1,"228":1,"232":3,"234":3,"241":13,"242":68,"243":28,"244":6,"245":91,"246":2,"247":5,"248":6,"249":2,"250":22,"251":1,"254":8,"255":7,"256":20,"257":8,"260":6,"261":1,"262":19,"263":17,"266":3,"267":13,"268":15,"269":3,"270":8,"271":1,"272":3,"273":10,"274":1,"275":7,"276":1,"277":2,"279":24,"281":4,"282":2,"283":17,"284":19,"286":5,"287":9,"288":28,"289":2,"290":10,"291":4,"292":10,"293":4,"296":2,"297":23,"298":2,"299":50,"301":10,"302":26,"303":5,"305":1,"306":22,"307":6,"308":5,"309":3,"310":3,"312":14,"316":28,"318":1,"320":25,"322":1,"323":14,"324":13,"325":2,"326":23,"330":9,"332":5,"333":2,"334":7,"335":1,"337":8,"338":2,"342":9,"343":32,"344":1,"346":3,"348":1,"349":1,"353":6,"354":2,"355":1,"359":2,"360":2,"361":2,"364":1,"366":14,"371":2,"374":3,"375":2,"377":10,"380":1,"381":29,"384":2,"387":1,"388":1,"390":11,"392":1,"396":2,"398":5,"399":13,"407":12,"411":2,"412":22,"415":16,"424":4,"425":2,"426":2,"427":2,"432":4,"436":37,"437":3,"438":1,"439":2,"440":32,"442":2,"443":20,"444":6,"446":3,"447":10,"448":2,"450":21,"451":1,"453":3,"455":8,"456":12,"457":5,"458":4,"459":2,"460":2,"461":3,"462":1,"463":6,"464":24,"471":1,"472":4,"474":5,"475":8,"477":1,"571":5,"572":18,"769":7,"770":5,"772":1,"773":1,"775":40,"776":1,"779":2,"780":39,"781":2,"782":40,"784":2,"786":6,"787":5,"788":1,"790":4,"791":47,"792":28,"793":3,"794":1,"795":9,"799":1,"805":1,"806":2,"810":9,"811":3,"813":7,"814":2,"815":1,"816":6,"817":8,"820":1,"821":4,"823":2,"825":4,"826":100,"828":7,"830":12,"832":1,"834":15,"835":27,"836":1,"838":2,"842":1,"843":2,"844":8,"845":4,"847":1,"848":13,"851":13,"854":1,"860":15,"864":2,"867":2,"871":7,"876":1,"878":10,"879":1,"881":3,"883":1,"884":2,"885":24,"886":2,"887":12,"892":1,"898":17,"899":1,"900":1,"905":7,"910":12,"911":31,"913":1,"915":52,"916":13,"917":6,"918":9,"920":6,"921":1,"923":5,"925":14,"926":1,"929":10,"930":9,"931":13,"932":1,"934":69,"937":4,"938":1,"941":1,"947":3,"950":9,"951":4,"952":78,"953":5,"954":3,"955":1,"959":3,"961":2,"962":20,"963":11,"964":5,"973":5,"976":1,"977":73,"979":61,"980":18,"981":8,"982":32,"983":3,"987":1,"989":2,"991":5,"992":3,"994":5,"996":1,"1018":14,"1019":1,"1022":1,"1026":7,"1027":1,"1028":3,"1031":100,"1032":28,"1033":3,"1034":1,"1035":8,"1036":1,"1037":34,"1038":5,"1041":33,"1042":10,"1043":29,"1044":1,"1045":1,"1052":14,"1054":9,"1057":6,"1059":1,"1066":5,"1071":3,"1081":3,"1082":7,"1083":1,"1084":16,"1085":25,"1086":5,"1090":3,"1091":2,"1093":3,"1095":4,"1098":1,"1113":2,"1114":40,"1117":16,"1118":8,"1123":2,"1126":1,"1128":4,"1133":13,"1134":5,"1137":3,"1141":1,"1142":1,"1144":1,"1191":5,"1192":1,"1195":6,"1196":1,"1199":2,"1202":8,"1203":15,"1205":9,"1211":2,"1217":8,"1219":32,"1221":2,"1223":2,"1225":7,"1226":3,"1227":17,"1228":42,"1229":8,"1230":40,"1231":5,"1232":45,"1233":1,"1234":51,"1236":8,"1237":23,"1238":7,"1239":42,"1240":31,"1244":2,"1246":31,"1247":16,"1249":29,"1250":2,"1251":28,"1252":3,"1253":36,"1258":2,"1263":6,"1265":2,"1267":1,"1269":1,"1335":21,"1336":34,"1337":7,"1338":10,"1340":12,"1341":13,"1343":1,"1345":1,"1346":8,"1349":6,"1351":14,"1352":1,"1354":1,"1355":2,"1356":2,"1358":16,"1359":1,"1360":5,"1363":10,"1365":49,"1367":2,"1368":3,"1371":2,"1374":1,"1375":14,"1376":18,"1379":8,"1380":1,"1381":3,"1382":2,"1392":22,"1393":4,"1399":75,"1400":6,"1403":2,"1404":17,"1405":2,"1407":2,"1411":3,"1413":2,"1414":7,"1416":2,"1465":5,"1467":1,"1468":11,"1472":4,"1475":5,"1476":3,"1478":21,"1480":14,"1481":7,"1483":8,"1484":2,"1485":26,"1486":11,"1487":20,"1488":2,"1489":5,"1490":13,"1493":1,"1495":4,"1496":7,"1497":14,"1498":20,"1499":7,"1500":25,"1503":10,"1504":2,"1505":7,"1506":1,"1507":13,"1508":2,"1510":30,"1512":1,"1514":4,"1515":6,"1516":28,"1517":8,"1518":1,"1519":8,"1520":1,"1523":12,"1524":5,"1526":3,"1527":1,"1529":1,"1530":3,"1531":4,"1532":3,"1533":7,"1534":19,"1536":4,"1537":2,"1538":1,"1539":3,"1540":3,"1542":13,"1543":6,"1544":5,"1546":6,"1547":4,"1548":2,"1549":1,"1555":3,"1556":1,"1557":3,"1558":16,"1559":3,"1562":1,"1563":1,"1566":1,"1571":1,"1572":2,"1574":16,"1575":6,"1576":5,"1577":1,"1578":5,"1580":6,"1581":3,"1583":1,"1584":1,"1588":1,"1589":44,"1591":17,"1592":16,"1593":4,"1594":3,"1595":63,"1596":30,"1597":7,"1598":14,"1600":3,"1601":3,"1602":1,"1604":1,"1633":14,"1638":3,"1639":5,"1640":1,"1641":3,"1642":1,"1644":2,"1646":4,"1647":2,"1649":6,"1650":1,"1651":28,"1653":5,"1657":36,"1658":4,"1660":2,"1661":8,"1664":1,"1687":4,"1688":1,"1689":2,"1691":12,"1692":4,"1693":12,"1694":7,"1695":3,"1698":11,"1699":9,"1702":6,"1719":3,"1721":2,"1724":1,"1727":4,"1728":1,"1729":1,"1731":8,"1732":11,"1734":2,"1736":1,"1739":2,"1742":3,"1745":10,"1747":2,"1748":4,"1750":2,"1751":1,"1752":3,"1753":10,"1756":2,"1757":5,"1759":31,"1760":1,"1761":1,"1762":13,"1763":15,"1764":4,"1765":8,"1766":1,"1767":4,"1768":2,"1769":3,"1773":3,"1774":17,"1775":2,"1776":2,"1778":2,"1779":3,"1780":22,"1781":11,"1782":1,"1986":2,"1987":9,"1988":3,"1990":1,"1991":3,"1992":13,"1994":1,"1995":7,"1997":4,"2000":1,"2001":1,"2002":7,"2003":19,"2004":31,"2005":6,"2006":14,"2007":2,"2008":2,"2009":1,"2010":27,"2012":13,"2013":18,"2016":3,"2053":3,"2054":2,"2055":5,"2056":41,"2057":18,"2058":24,"2059":4,"2061":12,"2064":1,"2065":1,"2070":14,"2071":6,"2073":1,"2075":10,"2136":17,"2138":1,"2139":32,"2140":3,"2142":10,"2144":1,"2145":7,"2146":15,"2147":8,"2149":3,"2187":13,"2189":10,"2192":2,"2196":5,"2197":21,"2198":2,"2200":5,"2202":1,"2203":5,"2204":9,"2205":14,"2207":5,"2209":4,"2210":3,"2238":1};
-  const SCORE_A = 0.36, SCORE_B = 0.722; // linear score -> 1..10: community bars median ~8.3, random legal bars ~2.7
+  const SCORE_A = 0.22, SCORE_B = 0.722; // linear score -> 1..10: community bars median ~8.3, random legal bars ~2.7
   function loadSkillPrior() {
     const out = new Map(); const cap = Math.log1p(12);
     for (const id in SKILL_PRIOR_COUNTS) { const sk = DB.byId.get(+id); if (sk) out.set(sk, Math.min(1, Math.log1p(SKILL_PRIOR_COUNTS[id]) / cap)); }
@@ -8419,7 +8544,7 @@
     const key = memberKey(m) + '#' + barKey(bar) + '#' + tsKey(ts, bar) + '#' + size;
     let r = EVAL_MEMO.get(key);
     if (!r) { r = evaluateBarRaw(m, bar, ts, size); if (EVAL_MEMO.size > 30000) EVAL_MEMO.clear(); EVAL_MEMO.set(key, r); }
-    return { score: r.score, issues: r.issues.slice() };
+    return { score: r.score, issues: r.issues.slice(), unset: r.unset };
   }
   function evaluateBarRaw(m, bar, ts, size) {
     const issues = [];
@@ -8456,11 +8581,12 @@
     const stanceN = bar.filter(isStanceSkill).length;
     if (f.stance0 && suitableStances(m, bar, pool(m)).length) issues.push('no stance');
     if (stanceN > 2) { s10 -= 0.7; issues.push(stanceN + ' stances (stances overwrite each other)'); }
-    { const tsy = tagSynergy(bar, ts); if (tsy.miss.length) issues.push('nothing here sets up ' + [...new Set(tsy.miss)].slice(0, 2).join(' or ')); }
-    { const weak = bar.filter(s => s.pow <= 1).length; if (weak >= 2) issues.push(weak + ' weak skills'); }
+    let unset = Math.round(f.unmet * 4);
+    { const tsy = tagSynergy(bar, ts); if (tsy.miss.length) { unset += new Set(tsy.miss).size; issues.push('nothing here sets up ' + [...new Set(tsy.miss)].slice(0, 2).join(' or ')); } }
+    { const weak = bar.filter(s => s.pow < 1.5).length; if (weak >= 2) issues.push(weak + ' weak skills'); }
     // back onto the raw scale the rest of the engine uses (mapBarScore / mapBarScoreLinear turn it into 1..10)
     const raw = GA.rawScoreLo + (s10 - 1) / 9 * (GA.rawScoreHi - GA.rawScoreLo);
-    return { score: Math.round(raw * 10) / 10, issues };
+    return { score: Math.round(raw * 10) / 10, issues, unset };
   }
   let LEGACY_SCORING = false;
   function setLegacyScoring(v) { LEGACY_SCORING = !!v; return LEGACY_SCORING; }
