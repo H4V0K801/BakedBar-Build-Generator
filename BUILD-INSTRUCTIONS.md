@@ -27,7 +27,7 @@ If you have no bundletool, run only up to the AAB: after step 3, `node scripts/p
 - `capacitor.plugins.json` doesn't need to list TipJar. It's a local plugin registered in `MainActivity`.
 
 ## What's new in 420.69.42 (web code only, no new native code or permissions)
-- New bar generator and scoring in `www/engine.js`, plus `www/data/tags.js` (synergy tags for all 1,320 skills). The sources live in `web-overlay/generator/` and `scripts/patch-generator.js` copies them in.
+- New bar generator and scoring in `www/engine.js`, plus `www/data/tags.js` (synergy tags for all 1,320 skills) and `www/data/ideas.js` (the build-idea library). The sources live in `web-overlay/generator/` and `scripts/patch-generator.js` copies them in. `tools/ideas/` holds the library's spec, checks and the script that builds `ideas.js`; none of it ships in the app.
 - Latest round of fixes (Ranger bars, minion masters in random parties, far fewer skills with nothing setting them up, no more scattered low bars) is in this zip. To confirm you have the latest zip, `grep -c lateRepair www/engine.js` should print `1`. Details and measured numbers are in `CHANGES.md`.
 - Nothing to configure. If Generate shows an error in the app, send the exact text back to Claude.
 

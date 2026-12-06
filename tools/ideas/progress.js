@@ -32,7 +32,8 @@ let ws = Date.parse(U.windowStart), used0 = U.usedBefore;
 while (now >= ws + H) { ws += H; used0 = 0; }
 const since = Math.max(ws, Date.parse(st.usageFrom || U.windowStart));
 let tm = 0.5 * (now - since) / 60e3;
-for (const [, r] of Object.entries(U.running || {})) { const a = Math.max(since, Date.parse(r.start)), b = r.end ? Date.parse(r.end) : now; if (b > a) tm += (b - a) / 60e3; }
+// a thread whose writers run on Fable 5.2 counts 1.5x (Fable uses the allowance faster)
+for (const [, r] of Object.entries(U.running || {})) { const a = Math.max(since, Date.parse(r.start)), b = r.end ? Date.parse(r.end) : now; if (b > a) tm += (r.fable ? 1.5 : 1) * (b - a) / 60e3; }
 const usedPct = Math.min(100, Math.round((used0 + tm / U.capacity) * 100));
 const resetIn = Math.max(0, Math.round((ws + H - now) / 60e3));
 console.log('Overall ' + pct(overall) + '%. Ideas written ' + written + ' of 2,500 (' + pct(write) + '%): ' + (per.join(', ') || 'none yet') + '. Checked ' + pct(check) + '%, merged ' + merged + ' of 10, generator wiring ' + pct(st.wire || 0) + '%, other fixes ' + pct(st.fixes || 0) + '%. Rough usage estimate: about ' + usedPct + '% of this usage window used, resets in about ' + Math.floor(resetIn / 60) + 'h ' + (resetIn % 60) + 'm.');

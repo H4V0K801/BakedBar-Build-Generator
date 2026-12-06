@@ -193,7 +193,9 @@ each), and agents 13-18 for secondary elites (about 12 each, split the 9 seconda
 **Save as you go.** Usage limits can stop a thread mid-run, and work that only lives in an agent's head is lost.
 Each agent writes its part file after every 3 ideas (the whole file each time, so it is always valid JSON), and
 when an agent restarts it reads its part file first and continues from there. Run only as many agents at once as
-the thread can finish before a limit: start with about 5, and start the next agents as those finish.
+the thread can finish before a limit: about 5 at a time, starting the next agents as those finish. Writer agents
+that invent ideas run on Fable 5.2 (model `fable`); merging, checks and engine tests stay on Opus. If a usage window
+looks like it will run out, stop and tell AMG first. Don't cut writers or change the plan without AMG's say-so.
 
 Give every agent this spec, its skill sheets (its own profession, Common, and the secondaries it uses) and its
 elite group. Each agent's part must pass both checks before it hands back:
