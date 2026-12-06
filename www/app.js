@@ -579,6 +579,24 @@
     if (st) { st.className = 'status'; st.textContent = 'Imported onto ' + where + '. Those skills stay locked on the next Generate.'; }
   }
 
+  // 420.69.42: every bar shown is remembered (as a skill set, so order doesn't matter) and passed to the generator,
+  // so a Generate or Re-roll never hands back a bar you've already seen. Kept on this device only, last 1,000 bars.
+  const SEEN_BARS_KEY = 'bakedbar.seenBars.v1';
+  let seenBars = (() => { try { const a = JSON.parse(localStorage.getItem(SEEN_BARS_KEY) || '[]'); return Array.isArray(a) ? a.filter(b => Array.isArray(b) && b.length >= 8).slice(-1000) : []; } catch (e) { return []; } })();
+  function rememberShownBars() {
+    if (result && result.members && !result._stale) {
+      const have = new Set(seenBars.map(b => b.slice().sort().join('|')));
+      for (const m of result.members) {
+        const names = ((m && m.bar) || []).map(s => s && s.n).filter(Boolean);
+        if (names.length < 8) continue;
+        const k = names.slice().sort().join('|');
+        if (!have.has(k)) { have.add(k); seenBars.push(names); }
+      }
+      if (seenBars.length > 1000) seenBars = seenBars.slice(-1000);
+      try { localStorage.setItem(SEEN_BARS_KEY, JSON.stringify(seenBars)); } catch (e) { /* storage blocked or full: still works for this session */ }
+    }
+    return seenBars.slice();
+  }
   const num = (id, max) => Math.max(0, Math.min(max, Math.floor(+$(id).value) || 0));
   const settings = () => ({
     secMod: $('#secMod').checked, heroLimits: $('#heroLimits').checked, pets: $('#pets').checked,
@@ -587,6 +605,7 @@
     teamNeeds: currentTeamNeeds(),
     pools: ALL_POOLS,
     avoidSkills: (result && result.members && !result._stale) ? [...new Set(result.members.flatMap(m => (m && m.bar || []).map(s => s && s.n).filter(Boolean)))] : [],
+    avoidBars: rememberShownBars(),
     pinHeroOrder: !!(typeof layoutState !== 'undefined' && layoutState && layoutState.pinHeroOrder),
   });
   // v420.69-20: always draw from Random, Pre-made and PvXwiki (the old "all three ticked" mix).
@@ -1850,7 +1869,7 @@
         <dt>Weapon handle</dt><dd>${esc(eq.mod)}</dd>
         <dt>Health</dt><dd><b>${eq.hp}</b> = ${eq.hpParts.map(([k, v]) => esc(k) + ' ' + (v > 0 && k !== 'Base' ? '+' : '') + v).join(', ')}${eq.energyBonus ? `; energy +${eq.energyBonus}` : ''}</dd>
       </dl>
-      <div class="foot">${m.energy ? `<span class="energy-rating ${esc(m.energy.rating)}" title="${esc(m.energy.reason)}">${esc(m.energy.label)}</span>` : ''}${m.purpose ? `<div class="purpose">${esc(m.purpose)}</div>` : ''}${(m.legality && m.legality.length ? `<span class="issues rule-break">Rule check: ${esc(m.legality.join('; '))}</span>` : '')}${m.issues.length ? `<span class="issues">Notes: ${esc(m.issues.join('; '))}</span>` : '<span class="ok">Passes the quality checks</span>'}</div>
+      <div class="foot">${m.energy ? `<span class="energy-rating ${esc(m.energy.rating)}" title="${esc(m.energy.reason)}">${esc(m.energy.label)}</span>` : ''}${m.purpose ? `<div class="purpose">${esc(m.purpose)}</div>` : ''}${(m.legality && m.legality.length ? `<span class="issues rule-break">Rule check: ${esc(m.legality.join('; '))}</span>` : '')}${m.issues.length ? `<span class="issues">Notes: ${esc(m.issues.join('; '))}</span>` : ((m.legality && m.legality.length) ? '' : '<span class="ok">Passes the quality checks</span>')}</div>
     </article>`;
   }
   // Team view: summary chips from the role tags / team analysis, then one row per member

@@ -279,7 +279,7 @@
   const POW_CAL = { Ranger: 0.44, Paragon: 0.44, Warrior: 0.25, Elementalist: 0.15, Assassin: 0.02, Dervish: 0.05, Monk: 0.06, Mesmer: -0.16, Ritualist: -0.17, Necromancer: -0.18 };
   function init(skills, opts) {
     opts = opts || {};
-    DB = { all: [], byProf: {} };
+    DB = { all: [], byProf: {} }; NAME_IX = null; COMM_SUBS = null;
     for (const s of skills) {
       if (EXCLUDE.has(s.n)) continue;
       const k = Object.assign({}, s);
@@ -652,6 +652,9 @@
   function barCombos(bar) {
     const out = [];
     const push = (type, providers, punishers, title) => {
+      // a skill is never its own setup (it said "Oppressive Gaze → Oppressive Gaze")
+      const pun = punishers.filter(p => providers.some(q => q !== p));
+      providers = providers.filter(q => pun.some(p => p !== q)); punishers = pun;
       if (!providers.length || !punishers.length) return;
       out.push({ type, label: title + ' (' + namesOf(providers).join(', ') + ' → ' + namesOf(punishers).join(', ') + ')', providers: namesOf(providers), punishers: namesOf(punishers) });
     };
@@ -1053,7 +1056,16 @@
     const sub = (typeof skillSubtypeOf === 'function') ? skillSubtypeOf(s) : ((s && (s.subtype || s.t)) || '');
     return /^(Lead|Off-hand|Dual) /i.test(sub) || /^Flash /i.test(sub);
   }
+  // v420.69.42: pool() filtered all 1,320 skills on every call (3-4% of a Generate); the result only depends on these
+  // member fields, so it is cached. Callers get a copy, so they may filter or sort it freely.
+  const POOL_CACHE = new Map();
   function pool(m, manual) {
+    const pk = (m && m.primary) + '|' + (m && m.secondary) + '|' + (manual ? 1 : 0) + '|' + (m && m.allowPveOnly ? 1 : 0) + '|' + (m && m.secMod || '') + '|' + (m && m.pets ? 1 : 0) + '|' + (m && m._heroAI && !m.leader ? 1 : 0) + '|' + (DB ? DB.all.length : 0);
+    const hit = POOL_CACHE.get(pk); if (hit && hit.db === DB) return hit.list.slice();
+    const list = poolRaw(m, manual); if (POOL_CACHE.size > 500) POOL_CACHE.clear(); POOL_CACHE.set(pk, { db: DB, list });
+    return list.slice();
+  }
+  function poolRaw(m, manual) {
     const pp = [m.primary, m.secondary, 'Common'];
     const secPrimary = m.secondary !== 'None' ? PRIMARY[m.secondary] : null;
     return DB.all.filter(s => pp.includes(s.p) && !BANNED.has(s.n) && (manual || !isGenExcluded(s)) && (pvePoolAllowed(m) || !s.v) && (s.realAttr !== secPrimary || m.secMod === secPrimary) && (!s.pet || m.pets)
@@ -1275,7 +1287,7 @@
     if (s.e && m && !eliteAttrInvestable(m, s) && !isLocked(m, s) && !(m.mustElite && s.n === m.mustElite)) return false;
     if (m && m.physKind && !physKindAllows(m.physKind, s)) return false;
     if (chargesUpkeep(s) && netRegenPips(m, bar.concat([s])) < 0) return false; // v31: never below 0 pips
-    const attrs = new Set(bar.map(x => x.realAttr).filter(Boolean)); if (s.realAttr) attrs.add(s.realAttr);
+    const attrs = new Set(bar.map(x => x.realAttr).filter(a => a && !gripLine(m, a))); if (s.realAttr && !gripLine(m, s.realAttr)) attrs.add(s.realAttr);
     if (attrs.size > 4) return false;
     if (isChainy(s) && chainInfo(bar.concat([s]), true).depth >= 3) return false;
     // v420.69.34: do not open a new attribute line just for a weakly-scaling utility
@@ -1894,7 +1906,10 @@
     // role skill the bar lacks (Aaron t238u audit); bars with none fall back to the old general pick
     let keySkills = bar.filter(s => !s.e && m.role && m.role !== 'utility' && roleSkillOK(m.role, s)).sort((a, b) => (roleSkillOK(m.role, b) - roleSkillOK(m.role, a)) || (fit(b, m.role) - fit(a, m.role))).slice(0, 4).map(s => s.n);
     if (!keySkills.length) keySkills = bar.filter(s => !s.e && (isRealAllyHeal(s) || isRealAllyProt(s) || s.f.has('interrupt') || s.f.has('damage'))).slice(0, 4).map(s => s.n);
-    const pref = m.preferredMainAttr;
+    // v420.69.42: name the line the bar actually invests in (a stale preference said "focused on Inspiration Magic"
+    // on a Domination bar). The preferred line if the bar uses it, else the line with the most skills.
+    let pref = effPref(m, bar);
+    if (!pref) { const c = new Map(); for (const s of bar) if (s && s.realAttr) c.set(s.realAttr, (c.get(s.realAttr) || 0) + 1); const top = [...c.entries()].sort((x, y) => y[1] - x[1])[0]; pref = top && top[1] >= 3 ? top[0] : null; }
     let purpose = role + ' build';
     if (pref) purpose += ' focused on ' + pref;
     if (el) purpose += '. Elite: ' + el.n;
@@ -2013,11 +2028,17 @@
       default: return PRIMARY_MODEST;
     }
   }
+  // v420.69.42: the preferred line, but only when the bar has a skill in it (or it's the primary attribute).
+  function effPref(m, bar) {
+    const p = m && m.preferredMainAttr; if (!p) return null;
+    if (p === PRIMARY[m.primary] || (bar || []).some(s => s && s.realAttr === p)) return p;
+    return null;
+  }
   // Floors that later passes must not steal below: preferred 12, weapon 9, elite 9, scaling lines 8, strong hard-res 8.
   function attrProtectFloors(m, bar) {
     const allowed = allowedAttrs(m);
     const floors = {};
-    const pref = m && m.preferredMainAttr;
+    const pref = effPref(m, bar);
     if (pref && allowed.has(pref)) floors[pref] = 12;
     const cls = chooseWeapon(m, bar);
     const wa = cls && ATTR_OF_WEAPON[cls];
@@ -2056,11 +2077,12 @@
     const pa = PRIMARY[m.primary];
     const pTarget = primaryInherentTarget(m, bar);
     if (pa && allowed.has(pa) && pTarget > 0) w[pa] = (w[pa] || 0) + (pTarget >= PRIMARY_HIGH ? 2.2 : 1.0);
-    if (m.preferredMainAttr && allowed.has(m.preferredMainAttr)) {
-      w[m.preferredMainAttr] = (w[m.preferredMainAttr] || 0) + focusOf(m).weight;
+    const epref = effPref(m, bar);
+    if (epref && allowed.has(epref)) {
+      w[epref] = (w[epref] || 0) + focusOf(m).weight;
     }
     const el = bar.find(s => s.e);
-    if (el && el.realAttr && allowed.has(el.realAttr) && el.realAttr !== m.preferredMainAttr && skillScaleKind(el) === 'strong') {
+    if (el && el.realAttr && allowed.has(el.realAttr) && el.realAttr !== epref && skillScaleKind(el) === 'strong') {
       w[el.realAttr] = (w[el.realAttr] || 0) + Math.max((focusOf(m).weight || 8), 8);
     }
     for (const s of bar) {
@@ -2072,7 +2094,8 @@
   // field of the member (so any difference in setup gives a different key), the bar, and for scoring, which team
   // states the rest of the party supplies. The cache is cleared at the start of every Generate.
   let EVAL_MEMO = null, ATTR_MEMO = null;
-  function memoReset(on) { EVAL_MEMO = on ? new Map() : null; ATTR_MEMO = on ? new Map() : null; }
+  let SR_MEMO = null, SP_MEMO = null; // per-Generate caches: repeat counts and setup -> payoff pair counts by bar
+  function memoReset(on) { EVAL_MEMO = on ? new Map() : null; ATTR_MEMO = on ? new Map() : null; SR_MEMO = on ? new Map() : null; SP_MEMO = on ? new Map() : null; }
   // Fields that never change a bar's attributes or score (generation-only hints and outputs).
   const MEMO_SKIP = new Set(['bar', 'attrs', 'issues', 'score', 'rawScore', 'codeSkills', 'code', 'rolePlays', 'roleAsked', '_needBias', '_resNeed', '_theme', '_frozen']);
   let KEY_CACHE = null; // set only inside fitnessTeam, where members don't change while they're scored
@@ -2109,7 +2132,6 @@
     const allowed = allowedAttrs(m);
     const w = attrWeights(m, bar);
     const pa = PRIMARY[m.primary];
-    const pref = (m.preferredMainAttr && allowed.has(m.preferredMainAttr)) ? m.preferredMainAttr : null;
     const cls = chooseWeapon(m, bar);
     const weapon = (cls && ATTR_OF_WEAPON[cls] && allowed.has(ATTR_OF_WEAPON[cls])) ? ATTR_OF_WEAPON[cls] : null;
     const el = (bar || []).find(s => s && s.e);
@@ -2117,6 +2139,9 @@
     for (const s of (bar || [])) if (s && s.realAttr && allowed.has(s.realAttr)) seen.add(s.realAttr);
     if (weapon) seen.add(weapon);
     if (pa && allowed.has(pa) && primaryInherentTarget(m, bar) > 0) seen.add(pa);
+    // v420.69.42: a preferred line only counts when the bar uses it (or it's the primary attribute). A stale
+    // preference put 12 points into a line with no skills (Fire Magic on an E/R bow bar, Inspiration on a Me/N).
+    const pref = (m.preferredMainAttr && allowed.has(m.preferredMainAttr) && (seen.has(m.preferredMainAttr) || m.preferredMainAttr === pa)) ? m.preferredMainAttr : null;
 
     const floors = attrProtectFloors(m, bar);
     const caps = {};
@@ -5055,9 +5080,13 @@
     const st = barStyle(bar);
     if (st) lines.push('Style: ' + st + '.');
     if (elite) lines.push('Lead with ' + elite.n + (elite.tg && elite.tg.use ? ': ' + elite.tg.use.replace(/\.$/, '').replace(/^./, c => c.toLowerCase()) : '') + '.');
-    // v420.69.42: name one setup -> payoff pair from the tags so the player knows the order that makes the bar work
-    { const pr = setupPayoff(bar); if (pr) lines.push('Set up ' + pr[1].n + ' with ' + pr[0].n + '.'); }
-    const rest = bar.filter(s => s && !s.e);
+    // v420.69.42: name up to two setup -> payoff pairs from the tags, in plain words, so the player knows the order
+    // that makes the bar work ("Knock foes down with Shock, then hit them with Aftershock for extra damage.").
+    const named = new Set(elite ? [elite.n] : []);
+    const groups = [];
+    for (const [q, p, st] of setupPayoffs(bar, 3)) { const g = groups.find(x => x.q === q && x.st === st); if (g) g.ps.push(p); else groups.push({ q, st, ps: [p] }); }
+    for (const g of groups.slice(0, 2)) { lines.push(synergyLine(g.q, g.ps, g.st)); named.add(g.q.n); g.ps.forEach(x => named.add(x.n)); }
+    const rest = bar.filter(s => s && !s.e && !named.has(s.n));
     let role = (m && (m.rolePlays || m.role)) || 'support';
     if (role === 'utility') role = 'support';
     const heals = rest.filter(s => typeof isRealAllyHeal === 'function' && isRealAllyHeal(s));
@@ -5087,8 +5116,17 @@
       support: ['bat', 'buff', 'heal', 'prot', 'ctrl', 'dmg', 'res'],
       minion: ['minion', 'dmg', 'ctrl', 'heal', 'prot', 'bat', 'res']
     }[role] || ['heal', 'prot', 'dmg', 'ctrl', 'res', 'bat', 'buff'];
-    order.forEach(k => { if (L[k]) lines.push(L[k]); });
-    if (L.res && lines.indexOf(L.res) < 0) lines.push(L.res);
+    // each skill is named once: it goes to the first line (in this role's order) that it fits
+    const pools = { heal: heals, prot: prots, dmg: (dmg.length && (!heals.length || role === 'caster' || role === 'physical')) ? dmg : [], ctrl, bat, buff, minion: minions, res };
+    const verb = { heal: 'Keep allies up with ', prot: 'Protect the party with ', dmg: 'Deal damage with ', ctrl: 'Control the fight with ', bat: 'Feed energy with ', buff: 'Support the party with ', minion: 'Raise and keep minions with ', res: 'Bring allies back with ' };
+    const keys = order.concat(order.includes('res') ? [] : ['res']);
+    for (const k of keys) {
+      const pick = (pools[k] || []).filter(s => !named.has(s.n)).slice(0, 2);
+      if (!pick.length) continue;
+      pick.forEach(s => named.add(s.n));
+      lines.push(verb[k] + pick.map(s => s.n).join(' and ') + '.');
+    }
+    void L;
     return lines.slice(0, 7);
   }
   const STYLE_LABEL = { burning: 'burning', conditions: 'conditions', degen: 'degeneration', hexes: 'hexes', enchant_stack: 'enchantment stacking', enchant_strip: 'enchantment removal', interrupts: 'interrupts', knockdown: 'knockdowns', energy_denial: 'energy denial', energy_engine: 'energy engine', spirits: 'spirits', minions: 'minions', shouts: 'shouts', signets: 'signets', traps: 'traps', pets: 'pet', weapon_spells: 'weapon spells', item_spells: 'item spells', life_steal: 'life stealing', blocking: 'blocking', speed: 'speed', crits: 'critical hits', adrenaline: 'adrenaline', aoe_nuke: 'area damage', spike: 'spike', snares: 'snares', anti_melee: 'anti-melee', anti_caster: 'anti-caster', party_heal: 'party healing', protection: 'protection', cleanse: 'cleansing', corpses: 'corpse use', wards_wells: 'wards and wells', shadow_step: 'shadow stepping', touch: 'touch skills', sacrifice: 'sacrifice', combo_chain: 'combo chain', preparations: 'preparations', multi_target: 'multi-target', holy_smite: 'smiting', bonds: 'bonds', forms: 'forms', resurrection: 'resurrection', armor_debuff: 'armor shredding', daze: 'daze' };
@@ -5096,6 +5134,41 @@
     const th = new Map(); for (const s of bar || []) if (s && s.tg) for (const t of s.tg.theme) th.set(t, (th.get(t) || 0) + 1);
     const top = [...th.entries()].filter(e => e[1] >= 3 && e[0] !== 'resurrection').sort((a, b) => b[1] - a[1]).slice(0, 2).map(e => STYLE_LABEL[e[0]] || e[0]);
     return top.length ? top.join(' + ').replace(/^./, c => c.toUpperCase()) : '';
+  }
+  const SYN_TEXT = {
+    foe_knocked_down: ['Knock foes down with ', ', then hit them with '], foe_burning: ['Set foes on fire with ', ', then use '],
+    foe_hexed: ['Hex the target with ', ', then use '], foe_conditioned: ['Put a condition on the target with ', ', then use '],
+    self_enchanted: ['Keep ', ' up so it powers '], ally_enchanted: ['Enchant allies with ', ' to power '],
+    foe_cracked: ['Crack their armor with ', ', then use '], foe_weak: ['Weaken foes with ', ', then use '],
+    foe_bleeding: ['Make foes bleed with ', ', then use '], foe_crippled: ['Cripple foes with ', ', then use '],
+    foe_deep_wound: ['Inflict Deep Wound with ', ', then use '], foe_blind: ['Blind foes with ', ', then use '],
+    foe_poisoned: ['Poison foes with ', ', then use '], lead: ['Open with ', ', then follow with '], offhand: ['Follow up with ', ', then finish with '],
+    dual: ['Use ', ' as your dual attack, then '], spirit: ['Put down ', ' first so it powers '], shouts: ['Use ', ' first so it powers '],
+    self_signets: ['Use ', ' first so it powers '], self_stance: ['Enter ', ' before using '], weapon_spell_on: ['Cast ', ' before '],
+    minions: ['Raise minions with ', ' before using '], self_conditioned: ['', ' puts a condition on you that powers ']
+  };
+  function synergyLine(q, ps, st) {
+    ps = Array.isArray(ps) ? ps : [ps];
+    const t = SYN_TEXT[st] || ['Use ', ' before '];
+    const dmg = ps.some(p => p.tg && p.tg.fn.some(f => /^dmg|armor_pen/.test(f)));
+    return (t[0] + q.n + t[1] + ps.map(p => p.n).join(' and ') + (dmg ? ' for extra damage' : (ps.length > 1 ? ' for their full effect' : ' for its full effect')) + '.').replace(/^./, c => c.toUpperCase());
+  }
+  // v420.69.42: every working setup -> payoff pair on a bar: [setup, payoff, state], distinct payoffs, best first.
+  function setupPayoffs(bar, max) {
+    bar = (bar || []).filter(Boolean);
+    const out = [], usedP = new Set(), usedQ = new Set();
+    const skip = st => TAG_FIGHT.has(st) || ['self_attacking', 'self_casting', 'pet', 'holding_item'].includes(st);
+    for (const p of bar.slice().sort((a, b) => (b.pow || 0) - (a.pow || 0))) {
+      if (!p.tg || usedP.has(p.n)) continue;
+      for (const st of p.tg.needs) {
+        if (skip(st)) continue;
+        const qs = bar.filter(x => x !== p && x.tg && tagGives(x).has(st));
+        const q = qs.find(x => !usedQ.has(x.n)) || qs[0];
+        if (q) { out.push([q, p, st]); usedP.add(p.n); usedQ.add(q.n); break; }
+      }
+      if (max && out.length >= max) break;
+    }
+    return out;
   }
   function setupPayoff(bar) {
     bar = (bar || []).filter(Boolean);
@@ -5158,6 +5231,10 @@
     // v31: a Monk built as Healer / Protector (Team Needs or plan) keeps that label while its bar still meets the floor,
     // so an exact Healer / Protector count is not undone by a 3-vs-4 skill tie-break here.
     if (isMonkPrimary(m) && (m.role === 'healer' || m.role === 'protector') && roleFloorOK(bar, m.role)) return m.role;
+    // v420.69.42: a bar built on weapon attacks plays physical, whatever else it carries (a bow bar with two attacks
+    // and a preparation was labelled Caster Damage).
+    { const atk = bar.filter(s => s && s.isAttack).length, prep = bar.filter(s => s && s.f && s.f.has('preparation')).length;
+      if (atk >= 3 || (atk >= 2 && atk + prep >= 3)) return 'physical'; }
     if (isMonkPrimary(m)) {
       const hOk = roleFloorOK(bar, 'healer'), pOk = roleFloorOK(bar, 'protector');
       if (hOk && pOk) r = roleSkillCount(bar, 'healer') >= roleSkillCount(bar, 'protector') ? 'healer' : 'protector';
@@ -5524,6 +5601,11 @@
     const e = (m.attrs || []).find(x => x[0] === attr);
     return e ? (e[1] | 0) : 0;
   }
+  // v420.69.42: the weapon grip gives +5 to the secondary's primary attribute for free; skills in that line need no
+  // points, so they don't count as an extra attribute line.
+  function gripLine(m, attr) { return !!(m && m.secMod && attr && attr === m.secMod && !((m.attrs || []).some(a => a && a[0] === attr && a[1] > 0))); }
+  // skills that make use of the grip: they're in the grip's line, or they gain from its built-in effect
+  function usesGrip(m, s) { return !!(m && m.secMod && s && ((s.realAttr === m.secMod && s.p === m.secondary) || modSkillBonus(m, s) > 0 || modLoadMul(m, s) < 1)); }
   function attrCoveredByHandle(m, attr) {
     if (!m || !attr || !m.secMod || m.secMod !== attr) return false;
     const secAll = m.secondary && m.secondary !== 'None' ? (C.PROF_ATTRS[m.secondary] || []) : [];
@@ -5642,7 +5724,7 @@
           errors.push(a + ' is not a ' + m.primary + '/' + (m.secondary || 'x') + ' attribute');
         }
         if (v > ATTR_MAX_BASE) errors.push(a + ' base rank ' + v + ' (max ' + ATTR_MAX_BASE + ')');
-        if (v > 0 && used && !used.has(a) && a !== secPrimary) errors.push('points in unused attribute ' + a);
+        if (v > 0 && used && !used.has(a) && a !== secPrimary && a !== (C.PROF_ATTRS[m.primary] || [])[0]) errors.push('points in unused attribute ' + a); // a primary attribute always does something
         pts += (C.COST[Math.max(0, Math.min(ATTR_MAX_BASE, v | 0))] || 0);
       }
       if (pts > ATTR_POINT_BUDGET) errors.push(pts + ' attribute points (max ' + ATTR_POINT_BUDGET + ')');
@@ -5829,6 +5911,7 @@
       if (s.e && m._userPref) w += 3;
     }
     if (m && m._weaponLine && skillMatchesWeapon(s, m._weaponLine)) w += 2.5;
+    if (m && m.secMod && usesGrip(m, s)) w += (s.realAttr === m.secMod ? 1.2 : 0.8); // v420.69.42: make use of the free +5 from the grip
     if (m && s.realAttr && skillScaleKind(s) !== 'strong') {
       const bar = m.bar || [];
       if (!bar.some(x => x && x.realAttr === s.realAttr)) w = Math.max(0.15, w * 0.25);
@@ -5882,6 +5965,89 @@
   function powW(p) { const i = Math.max(1, Math.min(4, Math.floor(p))), t = Math.max(0, Math.min(1, p - i)); return POW_W[i] + (POW_W[Math.min(5, i + 1)] - POW_W[i]) * t; }
   // Skills on screen from the last Generate are drawn less often, so pressing Generate again gives new bars.
   let RECENT = null, RECENT_PRI = null; const RECENT_W = 0.25;
+  // v420.69.42: repeats. Two bars that share 5 or more skills (in any order) are the same bar for the player. Every
+  // 5-skill subset of a bar is hashed, so "shares 5+" is a set lookup. Checked against the bars already shown this
+  // session (settings.avoidBars, from the app) and the 4,000+ community and pre-made bars. When 5+ skills are pinned
+  // (locks, must-haves) only the exact same 8 skills count, since 5 shared skills can't be avoided then.
+  let SEEN = null, COMM_SUBS = null, NAME_IX = null;
+  const SUB_M1 = 67108859, SUB_M2 = 67108837;
+  // per-skill random values; a 5-skill subset hashes to the sum of its values (order-independent, no sorting)
+  let SUB_R1 = null, SUB_R2 = null;
+  function nameIx(n) {
+    if (!NAME_IX) {
+      NAME_IX = new Map(); DB.all.forEach((x, i) => { if (!NAME_IX.has(x.n)) NAME_IX.set(x.n, i + 1); });
+      const N = DB.all.length + 2; SUB_R1 = new Float64Array(N); SUB_R2 = new Float64Array(N);
+      let seed = 0x2545F491; const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0); };
+      for (let i = 0; i < N; i++) { SUB_R1[i] = rnd() % SUB_M1; SUB_R2[i] = rnd() % SUB_M2; }
+    }
+    return NAME_IX.get(n) || 0;
+  }
+  function subsets5(names, out) {
+    const a = []; const seen = new Set();
+    for (const nm of names) { const v = nameIx(nm); if (v && !seen.has(v)) { seen.add(v); a.push(v); } }
+    const n = a.length; out = out || [];
+    const R1 = SUB_R1, R2 = SUB_R2;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const x1 = R1[a[i]] + R1[a[j]], x2 = R2[a[i]] + R2[a[j]];
+      for (let k = j + 1; k < n; k++) { const y1 = x1 + R1[a[k]], y2 = x2 + R2[a[k]];
+        for (let l = k + 1; l < n; l++) { const z1 = y1 + R1[a[l]], z2 = y2 + R2[a[l]];
+          for (let q = l + 1; q < n; q++) out.push(((z1 + R1[a[q]]) % SUB_M1) * 67108864 + ((z2 + R2[a[q]]) % SUB_M2)); } } }
+    return out;
+  }
+  function commSubs() {
+    if (COMM_SUBS || !POOLS) return COMM_SUBS;
+    COMM_SUBS = new Set();
+    for (const key of ['premade', 'pvx']) for (const e of (POOLS[key] || [])) for (const h of subsets5(e.bar.map(x => x.n))) COMM_SUBS.add(h);
+    return COMM_SUBS;
+  }
+  function setSeen(list) {
+    SEEN = null;
+    const subs = new Set(), keys = new Set();
+    for (const b of (Array.isArray(list) ? list : [])) {
+      if (!Array.isArray(b) || b.length < 5) continue;
+      keys.add(b.slice().sort().join('|'));
+      for (const h of subsets5(b)) subs.add(h);
+    }
+    SEEN = { subs, keys, comm: commSubs() };
+  }
+  function pinnedCount(m) { return new Set([...(m.mustSkills || []), ...(m.lockedNames || []), ...((m._locks || []).map(l => l && ((l.skill && l.skill.n) || l.n)))].filter(Boolean)).size; }
+  // How many of the bar's 56 five-skill subsets were seen before (0 = a new bar). 1 means exactly 5 shared with
+  // some bar, 6 means 6 shared, 21 means 7, 56 means the same 8.
+  function seenRepeat(m, bar, extraSubs) {
+    if (!SEEN || !m || m._frozen || isBuildLocked(m) || !bar || bar.length < 8) return 0;
+    const names = bar.map(x => x && x.n);
+    if (pinnedCount(m) >= 5) return SEEN.keys.has(names.slice().sort().join('|')) ? 56 : 0;
+    return countSeen(names, extraSubs);
+  }
+  function countSeen(names, extraSubs) {
+    // same hashes as subsets5, counted in place (no arrays: this runs for every bar the search scores)
+    const a = [];
+    for (const nm of names) { const v = nameIx(nm); if (v && a.indexOf(v) < 0) a.push(v); }
+    const n = a.length, R1 = SUB_R1, R2 = SUB_R2, S = SEEN.subs, CM = SEEN.comm, X = extraSubs;
+    let c = 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const x1 = R1[a[i]] + R1[a[j]], x2 = R2[a[i]] + R2[a[j]];
+      for (let k = j + 1; k < n; k++) { const y1 = x1 + R1[a[k]], y2 = x2 + R2[a[k]];
+        for (let l = k + 1; l < n; l++) { const z1 = y1 + R1[a[l]], z2 = y2 + R2[a[l]];
+          for (let q = l + 1; q < n; q++) { const h = ((z1 + R1[a[q]]) % SUB_M1) * 67108864 + ((z2 + R2[a[q]]) % SUB_M2); if (S.has(h) || (CM && CM.has(h)) || (X && X.has(h))) c++; } } } }
+    return c;
+  }
+  // v420.69.42: a preset's community bar is a starting point, not the bar. Keep its elite and three of its other
+  // skills (a different three each Generate) as must-haves and build the rest fresh.
+  function loosenPresetBar(x, R) {
+    if (!x || x.buildLocked || !x.forcedBar || x.forcedBar.length < 8) return x;
+    const names = x.forcedBar.slice();
+    const sk = n => (DB && DB.all) ? DB.all.find(y => y.n === n) : null;
+    const el = names.find(n => { const k = sk(n); return k && k.e; }) || x.mustElite || null;
+    // the three come from the elite's line and the bar's other main line (or need no attribute), so the core stays
+    // on two lines and the fresh skills don't spread the bar over five (BiP + Mend Body and Soul + ... did)
+    const lc = new Map(); for (const n of names) { const k = sk(n); if (k && k.realAttr) lc.set(k.realAttr, (lc.get(k.realAttr) || 0) + 1); }
+    const elA = el && sk(el) && sk(el).realAttr;
+    const main = new Set([elA, ...[...lc.entries()].filter(e => e[0] !== elA).sort((a, b) => b[1] - a[1]).slice(0, elA ? 1 : 2).map(e => e[0])].filter(Boolean));
+    const rest = names.filter(n => n !== el);
+    for (let j = rest.length - 1; j > 0; j--) { const r = Math.floor(R() * (j + 1)) % (j + 1); const t = rest[j]; rest[j] = rest[r]; rest[r] = t; }
+    const onLine = rest.filter(n => { const k = sk(n); return !k || !k.realAttr || main.has(k.realAttr); });
+    const core = [el, ...onLine.concat(rest.filter(n => !onLine.includes(n))).slice(0, 3)].filter(Boolean);
+    return Object.assign({}, x, { forcedBar: [], mustSkills: core, mustElite: x.mustElite || el, _presetBar: names });
+  }
   // A style for a generated bar: one tag theme its professions can fill with decent skills that fit its role.
   const THEME_ROLE = { healer: ['heal'], protector: ['prot'], melee: ['melee'], ranged: ['ranged'], physical: ['melee', 'ranged'], caster: ['nuke'], control: ['control'], support: ['support', 'spirit'], utility: ['support', 'spirit'], minion: ['minion'] };
   function pickTheme(m, R, P, used) {
@@ -6046,6 +6212,23 @@
     try { return fitnessTeamRaw(members, settings); } finally { KEY_CACHE = null; }
   }
   const UNSET_PEN = 0.6; // search-only cost (in 1-10 bar points) per skill that nothing on the bar or team sets up
+  const SYN_BONUS = 0.25; // search-only reward (1-10 bar points) per working setup -> payoff pair on the bar (up to 3)
+  // search-only adjustment on the raw scale: skills nothing sets up cost, working setup -> payoff pairs earn
+  const GRIP_BONUS = 0.15; // search-only reward per skill that uses the grip's free +5 (up to 3)
+  function gripN(m, bar) { return m && m.secMod ? Math.min(3, (bar || []).filter(s => usesGrip(m, s)).length) : 0; }
+  function pairCount(bar) {
+    if (!SP_MEMO) return Math.min(3, setupPayoffs(bar, 3).length);
+    const k = barKey(bar); let v = SP_MEMO.get(k);
+    if (v === undefined) { v = Math.min(3, setupPayoffs(bar, 3).length); if (SP_MEMO.size > 30000) SP_MEMO.clear(); SP_MEMO.set(k, v); }
+    return v;
+  }
+  function seenRepeatMemo(m, bar) {
+    if (!SEEN || !SR_MEMO || !m || m._frozen || isBuildLocked(m)) return seenRepeat(m, bar);
+    const k = (pinnedCount(m) >= 5 ? 'p' : 'f') + barKey(bar); let v = SR_MEMO.get(k);
+    if (v === undefined) { v = seenRepeat(m, bar); if (SR_MEMO.size > 30000) SR_MEMO.clear(); SR_MEMO.set(k, v); }
+    return v;
+  }
+  function searchAdj(ev, bar, m) { return (GA.rawScoreHi - GA.rawScoreLo) / 9 * (SYN_BONUS * pairCount(bar) + GRIP_BONUS * gripN(m, bar) - UNSET_PEN * Math.min(3, (ev && ev.unset) || 0)); }
   function fitnessTeamRaw(members, settings) {
     let pen = 0, sum = 0;
     members.forEach(m => { const r = gaFinalRole(m); if (r && r !== m.role) m.role = r; });
@@ -6055,7 +6238,9 @@
       const lin = mapBarScoreLinear(ev.score);
       sum += lin;
       if (lin < 5 && !m._frozen) pen += (5 - lin) * 2; // v420.69.42: one very weak bar costs more than the team average shows
-      if (ev.unset && !m._frozen) pen += UNSET_PEN * Math.min(3, ev.unset); // search-only nudge: a skill nothing sets up (the shown score is unchanged)
+      { const rp = seenRepeatMemo(m, m.bar || []); if (rp) pen += 12 + Math.min(28, rp); } // never hand back a bar already shown (5+ shared skills)
+      if (ev.unset && !m._frozen) pen += UNSET_PEN * Math.min(3, ev.unset);
+      if (!m._frozen) sum += SYN_BONUS * pairCount(m.bar || []) + GRIP_BONUS * gripN(m, m.bar); // search-only: setups that feed payoffs, skills that use the grip // search-only nudge: a skill nothing sets up (the shown score is unchanged)
       const want = m.requestedRole;
       if (want && ROLE_FLOOR[want] && !roleFloorOK(m.bar, want)) pen += 16;
       if (m.mustElite && !(m.bar || []).some(s => s && s.n === m.mustElite)) pen += 18;
@@ -6245,7 +6430,7 @@
     const lockNames = new Set(((plan && plan.placed) || []).map(p => p.s.n));
     const free = bar.map((s, i) => i).filter(i => bar[i] && !lockNames.has(bar[i].n) && !(m.mustSkills || []).includes(bar[i].n) && bar[i].n !== m.mustElite);
     if (!free.length) return null;
-    const lineN = new Map(); for (const s of bar) if (s && s.realAttr) lineN.set(s.realAttr, (lineN.get(s.realAttr) || 0) + 1);
+    const lineN = new Map(); for (const s of bar) if (s && s.realAttr && !gripLine(m, s.realAttr)) lineN.set(s.realAttr, (lineN.get(s.realAttr) || 0) + 1);
     const tsy = tagSynergy(bar, ts);
     const miss = new Set(tsy.miss);
     const coMiss = coUnmetSkills(bar, ts); const coMissN = new Set(coMiss.map(x => x[0].n));
@@ -6277,7 +6462,7 @@
     if (hog) modes.push('energy');
     for (let j = modes.length - 1; j > 0; j--) { const r = Math.floor(R() * (j + 1)) % (j + 1); const t = modes[j]; modes[j] = modes[r]; modes[r] = t; }
     if (modes.includes('setup') && R() < 0.6) modes.unshift('setup'); // a payoff nothing sets up is tried first most of the time
-    const score = b => { const ev = evaluateBar(m, b, ts, size); return ev.score - UNSET_PEN * (GA.rawScoreHi - GA.rawScoreLo) / 9 * Math.min(3, ev.unset || 0); };
+    const score = b => { const ev = evaluateBar(m, b, ts, size); return ev.score + searchAdj(ev, b, m); };
     const base = score(bar);
     // A scattered bar (5+ attribute lines, or a weak 4-line bar) can't be fixed one slot at a time: every single swap would still leave
     // 5 lines, which legalAdd refuses. Keep the three strongest lines (the elite's line first), take out the free
@@ -6297,12 +6482,12 @@
           for (let t = 0; t < 200 && cands.length < 6; t++) {
             const c = P[(R() * P.length) | 0];
             if (!c || c.e || cands.includes(c) || nb.includes(c)) continue;
-            if (c.realAttr && !keep.has(c.realAttr)) continue;
+            if (c.realAttr && !keep.has(c.realAttr) && !gripLine(m, c.realAttr)) continue;
             if (RECENT && RECENT.has(c.n) && t < 120) continue;
             if (!legalAdd(m, part, c, allegiance)) continue;
             cands.push(c);
           }
-          if (!cands.length) for (const c of P) { if (cands.length >= 4) break; if (!c.e && !nb.includes(c) && (!c.realAttr || keep.has(c.realAttr)) && legalAdd(m, part, c, allegiance)) cands.push(c); }
+          if (!cands.length) for (const c of P) { if (cands.length >= 4) break; if (!c.e && !nb.includes(c) && (!c.realAttr || keep.has(c.realAttr) || gripLine(m, c.realAttr)) && legalAdd(m, part, c, allegiance)) cands.push(c); }
           if (!cands.length) { ok = false; break; }
           let bs = null, bv = -Infinity;
           for (const c of cands) { const b = nb.slice(); b[slot] = c; const v = score(b); if (v > bv) { bv = v; bs = c; } }
@@ -6342,7 +6527,7 @@
         if (!s || s === old || cands.includes(s) || !!s.e !== !!old.e || rest.includes(s)) continue;
         if (want && !want(s)) continue;
         if (RECENT && RECENT.has(s.n) && t < 80) continue; // keep repairs from pulling last Generate's skills back in
-        if (s.realAttr && !mainLines.has(s.realAttr) && lineN.size >= 3) continue;
+        if (s.realAttr && !mainLines.has(s.realAttr) && !gripLine(m, s.realAttr) && lineN.size >= 3) continue;
         if (!legalAdd(m, rest, s, allegiance)) continue;
         cands.push(s);
       }
@@ -6953,6 +7138,7 @@
     if (!DB) throw new Error('call init(skills) first');
     settings = mergeTeamNeeds(settings || {});
     RECENT = (settings.avoidSkills && settings.avoidSkills.length) ? new Set(settings.avoidSkills) : null;
+    setSeen(settings.avoidBars);
     RECENT_PRI = null;
     if (RECENT) { // a profession with 4+ skills on screen led a bar last time
       const pc = new Map(); for (const sk of DB.all) if (RECENT.has(sk.n) && sk.p !== 'Common') pc.set(sk.p, (pc.get(sk.p) || 0) + 1);
@@ -6981,6 +7167,7 @@
       spec = assignForceUASlots(spec, settings); // [req 8]
       uaPresetNotes.push(...(spec._uaNotes || []));
     }
+    if (rerollOnly == null) { const notes = spec._uaNotes; spec = spec.map(x => loosenPresetBar(x, R)); if (notes) spec._uaNotes = notes; }
     // v20/v28: the default GA path must honor settings.pools the same way classic generate does.
     const poolPick = choosePoolBars(spec, settings, R, prev, rerollOnly);
     spec = poolPick.spec;
@@ -7251,12 +7438,69 @@
           const c = repairMember(bare(cur), R, plans[i], allegiance, getPool, ts, size);
           if (!c) break;
           if ((cur.role === 'healer' || cur.role === 'protector') && !roleFloorOK(c.bar, cur.role)) break;
+          if (ruleErrN(cur, c.bar, i) > ruleErrN(cur, cur.bar, i)) break;
           c.role = cur.role;
           members[i] = c;
           if (needsMet() < n0) { members[i] = cur; break; }
           cur = c;
         }
         if (cur !== m) { try { finalize(cur, allegiance, settings); } catch (e) { /* keep */ } }
+      });
+    });
+    // v420.69.42: guarantee. A bar with the same skills as one already shown this session (any order), 7 of 8 the
+    // same, or the same as a teammate's is changed one free slot at a time (best legal swap by the bar's score) until
+    // it is new. Locks, must-have skills, a healer's or protector's role and met team needs are kept.
+    trackPass('noRepeats', () => {
+      const needsMet = () => (settings.teamNeeds && typeof teamNeedsCoverage === 'function') ? ((teamNeedsCoverage(members, settings.teamNeeds) || {}).items || []).filter(it => it.need > 0 && it.have >= it.need).length : 0;
+      const bare = x => Object.assign({}, x, { attrs: [] });
+      members.forEach((m, i) => {
+        if (rerollOnly != null && i !== rerollOnly) return;
+        if (!m || !m.bar || m.bar.length !== 8 || (frozen && frozen.has(i)) || isBuildLocked(m) || m._frozen) return;
+        const mates = new Set(); members.forEach((x, j) => { if (j !== i && x && x.bar && x.bar.length === 8) for (const h of subsets5(x.bar.map(y => y.n))) mates.add(h); });
+        if (!seenRepeat(m, m.bar, mates)) return;
+        const size = members.length, ts = teamState(members, i), n0 = needsMet();
+        const pinned = new Set([...(m.mustSkills || []), ...(m.lockedNames || []), ...((m._locks || []).map(l => l && ((l.skill && l.skill.n) || l.n))), m.mustElite, ...(((plans[i] && plans[i].placed) || []).map(p => p.s.n))].filter(Boolean));
+        const P = (getPool || getDefaultPool)(m, allegiance);
+        const val = b => { const ev = evaluateBar(bare(m), b, ts, size); return ev.score + searchAdj(ev, b, m); };
+        let changed = false, tries = 0;
+        while (seenRepeat(m, m.bar, mates) && tries++ < 10) {
+          const bar = m.bar;
+          const free = bar.map((x, j) => j).filter(j => bar[j] && !pinned.has(bar[j].n));
+          if (!free.length) break;
+          // the free skills that are part of the most shared 5-skill sets first (weaker and non-elite first on ties)
+          const pinnedMode = pinnedCount(m) >= 5;
+          const cur = seenRepeat(m, bar, mates);
+          const contrib = j => pinnedMode ? 1 : cur - countSeen(bar.filter((_, t) => t !== j).map(x => x.n), mates);
+          const order = free.map(j => [j, -contrib(j) * 10 + (bar[j].e ? 3 : 0) + bar[j].pow + R() * 0.8]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+          let done = false;
+          for (const slot of order.slice(0, 5)) {
+            const old = bar[slot], rest = bar.filter((_, j) => j !== slot);
+            const cands = [];
+            // random order, and at most 60 scored candidates per slot (scanning the whole pool made Generate slower)
+            const order2 = P.slice(); for (let j = order2.length - 1; j > 0; j--) { const r = Math.floor(R() * (j + 1)) % (j + 1); const t = order2[j]; order2[j] = order2[r]; order2[r] = t; }
+            for (const c of order2) {
+              if (cands.length >= 60) break;
+              if (!c || c === old || !!c.e !== !!old.e || rest.includes(c) || rest.some(x => x.n === c.n)) continue;
+              const nb = bar.slice(); nb[slot] = c;
+              const rp = seenRepeat(m, nb, mates);
+              if (rp >= cur) continue; // only swaps that cut the overlap
+              if (!legalAdd(m, rest, c, allegiance)) continue;
+              if ((m.role === 'healer' || m.role === 'protector') && !roleFloorOK(nb, m.role)) continue;
+              cands.push([nb, val(nb) - (RECENT && RECENT.has(c.n) ? 4 : 0) - (rp ? 30 + rp : 0)]);
+            }
+            cands.sort((a, b) => b[1] - a[1]);
+            const err0 = ruleErrN(m, bar, i);
+            for (const [nb] of cands.slice(0, 12)) {
+              if (ruleErrN(m, nb, i) > err0) continue;
+              const keep = m.bar; m.bar = nb;
+              if (needsMet() < n0) { m.bar = keep; continue; }
+              done = true; changed = true; break;
+            }
+            if (done) break;
+          }
+          if (!done) break;
+        }
+        if (changed) { try { finalize(m, allegiance, settings); } catch (e) { /* keep */ } } // each swap passed legalAdd
       });
     });
     if (typeof applyReservedRoleTags === 'function') applyReservedRoleTags(members);
@@ -7279,6 +7523,10 @@
       const ci = chainInfo(m.bar, !!teamState(members, i).pr.get('hexed'));
       m.chain = ci.depth; m.dead = ci.dead;
     });
+    // v420.69.42: the rule check runs on every Generate (it only ran on restored parties), and a bar that fails it
+    // can't show a top score.
+    members.forEach((m, i) => { m.legality = partyMemberErrors(m, i); ruleCap(m); });
+    { const legal = members.map((m, i) => (m.legality || []).map(x => memberLabel(i) + ': ' + x)).flat(); if (legal.length) lockWarnsPre.push('Rule check: ' + legal.join('; ') + '.'); }
     const parts = teamScoreParts(members, settings.teamNeeds);
     const team = typeof analyzeTeam === 'function' ? analyzeTeam(members) : null;
     if (team) team.roles = roleCoverage(members);
@@ -7515,7 +7763,7 @@
     const warnings = poolPick.warnings.concat(roleNotes).concat(uaPresetNotesC).concat(uaWarnsClassic).concat(hn.warnings).concat(minimums.filter(x => !x.ok).map(x => 'Minimum not met: ' + x.label + ' ' + x.have + ' of ' + x.need + '.'));
     const hr = hardResStatus(members, hardResTarget(settings, members.length));
     if (!hr.ok && hr.need > 0) warnings.push('Hard res: only ' + hr.have + ' of ' + hr.need + ' (' + hardResHint(members, hr.need) + ').');
-    members.forEach((m, i) => { m.legality = partyMemberErrors(m, i); });
+    members.forEach((m, i) => { m.legality = partyMemberErrors(m, i); ruleCap(m); });
     const legal = members.map((m, i) => m.legality.map(x => memberLabel(i) + ': ' + x)).flat();
     if (legal.length) warnings.push('Rule check: ' + legal.join('; ') + '.');
     const team = analyzeTeam(members, mins); team.roles = roleCoverage(members);
@@ -7805,6 +8053,11 @@
     }
     return err;
   }
+  // v420.69.42: rule-check errors a bar would have on this member (attributes solved for that bar); late passes
+  // only keep a swap that doesn't add one (a swap had left Frustration as a 0-point Illusion Magic skill).
+  function ruleErrN(m, bar, i) { try { const x = Object.assign({}, m, { bar, attrs: solveAttributes(Object.assign({}, m, { attrs: [] }), bar) }); return partyMemberErrors(x, i).length; } catch (e) { return 99; } }
+  // v420.69.42: a bar that fails the rule check scores at most 5.0 (it can't be used as shown).
+  function ruleCap(m) { if (m && m.legality && m.legality.length && m.score != null && m.score > 5) { m.score = 5; m.ruleCapped = true; } return m; }
   function partyMemberErrors(m, i) {
     const fromBar = validateBar(m, i).errors;
     const extra = attributeLegalityErrors(m).filter(e => !fromBar.includes(e));
@@ -7881,7 +8134,7 @@
     m.chain = ci.depth;
     m.dead = ci.dead;
     attachQuality(m, 8);
-    m.legality = partyMemberErrors(m, m.leader ? 0 : 1);
+    m.legality = partyMemberErrors(m, m.leader ? 0 : 1); ruleCap(m);
     return m;
   }
 
@@ -7889,7 +8142,7 @@
     settings = settings || rec.settings || {};
     const members = (rec.members || []).map((sm, i) => hydrateMember(sm.code, Object.assign({ leader: i === 0, allegiance: rec.allegiance }, sm), settings));
     members.forEach((m, i) => { applyMemberScore(m, members, i); attachQuality(m, members.length); });
-    members.forEach((m, i) => { m.legality = partyMemberErrors(m, i); });
+    members.forEach((m, i) => { m.legality = partyMemberErrors(m, i); ruleCap(m); });
     const team = analyzeTeam(members, (settings.minimums || {}));
     team.roles = roleCoverage(members);
     const warnings = (rec.warnings || []).filter(w => !/^(Rule check|Hard res):/.test(w)).concat(partyWarnings(members));
@@ -8062,13 +8315,13 @@
     applyMemberScore(m, all, idx, ts); // NB-14 scoring fix 10: mapped 1-10 like every other path (was the raw score)
     attachQuality(m, all.length); m.purpose = describePurpose(m, m.bar);
     const ci = chainInfo(m.bar, !!ts.pr.get('hexed')); m.chain = ci.depth; m.dead = ci.dead;
-    m.legality = partyMemberErrors(m, idx);
+    m.legality = partyMemberErrors(m, idx); ruleCap(m);
     return m;
   }
   // data = { premade: [rec], pvx: [rec] }, rec = { id, p, s, k: [8 skill ids], a: [[attr, rank]] | 0, v: 1 if PvE-only, r: role, q, hr }
   function setPools(data) {
     if (!DB) throw new Error('call init(skills) first');
-    POOLS = {};
+    POOLS = {}; COMM_SUBS = null;
     for (const key of ['premade', 'pvx']) {
       POOLS[key] = ((data && data[key]) || []).map(r => {
         const bar = (r.k || []).map(id => DB.byId.get(id)).filter(Boolean);
@@ -8439,7 +8692,7 @@
     f.fit = Math.min(bar.reduce((a, s) => a + fit(s, role), 0), 20) / 20;
     f.eliteFit = el ? fit(el, role) / 4 : 0;
     f.elitePrimary = el && el.p === m.primary ? 1 : 0;
-    const lineN = new Map(); for (const s of bar) if (s.realAttr) lineN.set(s.realAttr, (lineN.get(s.realAttr) || 0) + 1);
+    const lineN = new Map(); for (const s of bar) if (s.realAttr && !gripLine(m, s.realAttr)) lineN.set(s.realAttr, (lineN.get(s.realAttr) || 0) + 1); // a grip-funded line costs no points, so it isn't a spread
     const lineSorted = [...lineN.entries()].sort((a, b) => b[1] - a[1]);
     f.eliteMainLine = el && el.realAttr && lineSorted.length && lineSorted[0][1] >= 2 && (lineN.get(el.realAttr) || 0) >= 2 ? 1 : 0;
     f.lines2 = lineN.size <= 2 ? 1 : 0;
@@ -8563,7 +8816,7 @@
     if (uf) { s10 -= 2 * uf; issues.push(uf + ' 0-point profession skill' + (uf === 1 ? '' : 's')); }
     const core = bar.filter(s => roleSkillOK(role, s)).length;
     if (core < 3) { s10 -= 0.5 * (3 - core); issues.push('only ' + core + ' skills serve the role'); }
-    const lines = new Set(bar.map(s => s.realAttr).filter(Boolean)).size;
+    const lines = new Set(bar.map(s => s.realAttr).filter(a => a && !gripLine(m, a))).size;
     if (lines > 3) issues.push(lines + ' attribute lines');
     const er = energyRating(ms, bar, size);
     const batterySupport = role === 'support' && bar.some(s => s.f.has('energy_battery'));
@@ -8594,5 +8847,5 @@
   function setQualityGen(v) { QUALITY_GEN = !!v; return QUALITY_GEN; }
   return { _internal: { buildBar: (...a) => buildBar(...a), addScore: (...a) => addScore(...a), teamState: (...a) => teamState(...a), enforcePet: (...a) => enforcePet(...a), enforceStances: (...a) => enforceStances(...a), chooseWeapon: (...a) => chooseWeapon(...a), isMinionMaking, reseatLocks, parseLockItems, cloneFrozen }, FOCUS, INSIGNIA, isSpiritSkill, skillRoles, countRoleSkills, isMinionMaster, isMinionMaking, isMinionUpkeep, slotIsPinned, assignCountNeeds, assignMonkBackline, slotCanBeMonkRole, detectHealerProtectorConflict, detectTeamNeedConflicts, applyReservedRoleTags, qualifiesNeed, qualifiesHealer, qualifiesProtector, TEAM_NEED_DEFS, attachNeedMetTags, isMinionMaster, chooseWeapon, needsPet, roleNeeds, prefOK, prefCount, PREF_MIN, SECMOD_EFFECT, PROFS, ABBR, PRIMARY, PRIMARY_EFFECT, ROLES, ROLE_LABEL, HEROES, HERO_LIMIT_DEFAULT, init, generateParty, generatePartyGA, hiddenSeed, validateBar, validateParty, pvCompositions: (...a) => pvCompositions(...a), pvValidComps: (...a) => pvValidComps(...a), PV, mapBarScore, mapBarScoreLinear, teamScoreMax, teamScoreParts, teamNeedsChip, scoreMember, coverageReward, ATTR_TABLE, GA, TEAM_NEED_PRESETS, CORE_PRESETS, MORE_PRESETS, scaledPresetNeeds, presetIdentities, applyPresetIdentities, forceExactTeamNeeds, alsoRolesOf, alsoRoleSkillOK, alsoRoleCount, isDedicatedControl, enforceExactRoleCounts, coerceLockPlan, evaluateBar, chainInfo, fit, analyzeTeam, effectiveRank, describe, titleRank, checkHeroLimits, rng, pool, isStanceSkill, wantsStance, stanceWhy, skillById, hydrateMember, hydrateParty, snapshotMember, validateLocks, isLocked, isBuildLocked, findNamedSkill, parseLockItems, reseatLocks, skillDamageTypes, skillDirectDamage, skillEfficiency, barDamageProfile, energyBudget, energyRating, barCombos, partyDamageMix, isDefenseOrUtility, attachQuality, setQualityGen,
     skillTypeOf, skillSubtypeOf, hasEffect, hasMech, pickArchetype, typeDiversityCap: diversityCap, skillTypeFromT, isRes, isHardRes, hardResReachable, ROLE_FLOOR, ROLE_TARGET, roleFloorOK, roleFloorShort, roleFitCount, barRole, isRealAllyHeal, isRealAllyProt, roleSkillOK, roleSkillCount, barUsedAttrs, drawMemberSetup, legalMainAttrs, SPIRIT_SPAM_MIN, isSpiritSpammer, cardRoleOf, HERO_PROF_ORDER, heroSortBucket, orderPartyHeroes, backlineSlots, HERO_ROLE_ORDER, heroRoleBucket, HERO_LINE_ORDER, heroLineBucket, ROLE_PICKER, isGenExcluded, resUaCombined, detectForceUAPlacement, normalizeSpecPairs, clampPartySpec, sanitizeSpecPrefs, isEnergySkill, isUnfundedProfessionSkill, attrCoveredByHandle, investedRank, qualifiesSpirits, effectiveTeamNeeds, presetIdentityQueue, enforceLocksFinal, analyzedRole, finalizeTeam, upkeepPips, basePips, netRegenPips, hasEnergyAnswer, upkeepIssue, displayRole, roleLabelOf, physKindOf, attackKind, normalizePhysRoles, reorderHeroes, applyHeroOrder, remapLabelsAfterOrder, isBanned, BANNED, resolveRandomProfessions, applyDefaultPhysKinds, hardResCount, hardResStatus, hardResTarget, MIN_HARD_RES, mergeTeamNeeds, teamNeedsCoverage, playGuide, damageMixHave, MAX_PVE, memberLabel, memberShort, memberRole, skillLegalityErrors, attributeLegalityErrors, partyMemberErrors, partyWarnings, importTemplate, eliteOptions, replaceElite, skillOptions, replaceSkill, retuneLeftoverLine, mainAttrNotes,
-    POOL_KEYS, POOL_LABEL, normSkillName, matchSkillName, suggestRole, poolShell, repairPoolBar, finishPoolMember, setPools, poolsLoaded, poolEntries, barFeatures, FEATURE_KEYS, barStyle, setupPayoff, tagSynergy, setSkillPrior, buildSkillPrior, evaluateBarLegacy, setLegacyScoring, SCORE_W, normPools, poolEntryFits, choosePoolBars, solveAttributes: (...a) => solveAttributes(...a) };
+    POOL_KEYS, POOL_LABEL, normSkillName, matchSkillName, suggestRole, poolShell, repairPoolBar, finishPoolMember, setPools, poolsLoaded, poolEntries, barFeatures, FEATURE_KEYS, barStyle, setupPayoff, setupPayoffs, usesGrip, tagSynergy, setSkillPrior, buildSkillPrior, evaluateBarLegacy, setLegacyScoring, SCORE_W, normPools, poolEntryFits, choosePoolBars, solveAttributes: (...a) => solveAttributes(...a) };
 });
