@@ -6474,9 +6474,17 @@
     if (missNeeds.length || coNeeds.length) modes.push('setup', 'setup', 'payoff');
     if (tsy.syn === 0) modes.push('synergy');
     if (hog) modes.push('energy');
+    // v420.69.42 build ideas: an idea bar also tries to fill a slot with what the idea says the rest of the bar should
+    // cover, and a minion idea with fewer than 2 minion makers tries to add one.
+    const ideaFill = (m._ideaFill || []).slice();
+    const mmShort = m._idea && m.requestedRole === 'minion' && bar.filter(x => isMinionMaking(x) && /^Animate /i.test(x.n)).length < 2; // Jagged Bones and Aura of the Lich need an Animate skill beside them
+    if (!mmShort && ideaFill.length && m._idea) modes.push('idea');
     for (let j = modes.length - 1; j > 0; j--) { const r = Math.floor(R() * (j + 1)) % (j + 1); const t = modes[j]; modes[j] = modes[r]; modes[r] = t; }
     if (modes.includes('setup') && R() < 0.6) modes.unshift('setup'); // a payoff nothing sets up is tried first most of the time
-    const score = b => { const ev = evaluateBar(m, b, ts, size); return ev.score + searchAdj(ev, b, m); };
+    if (mmShort) modes.unshift('idea'); // a minion idea short on makers always tries to add one first
+    // v420.69.42: a swap that turns the bar into a copy of a community or already-shown bar (5+ shared skills) is
+    // scored down here the way the team fitness scores it, so the repair offers the next-best skill instead.
+    const score = b => { const ev = evaluateBar(m, b, ts, size); const rp = seenRepeatMemo(m, b); return ev.score + searchAdj(ev, b, m) - (rp ? 12 + Math.min(28, rp) : 0); };
     const base = score(bar);
     // A scattered bar (5+ attribute lines, or a weak 4-line bar) can't be fixed one slot at a time: every single swap would still leave
     // 5 lines, which legalAdd refuses. Keep the three strongest lines (the elite's line first), take out the free
@@ -6523,6 +6531,7 @@
       else if (mode === 'stance' || mode === 'synergy') slot = weakest();
       else if (mode === 'setup') { slot = weakest(new Set([...miss, ...coMissN])); }
       else if (mode === 'energy') slot = bar.indexOf(hog);
+      else if (mode === 'idea') slot = weakest(mmShort ? new Set(bar.filter(x => x && (isMinionMaking(x) || isMinionUpkeep(x))).map(x => x.n)) : null);
       else if (mode === 'payoff') { const pi = free.filter(i => !bar[i].e && (miss.has(bar[i].n) || coMissN.has(bar[i].n))); slot = pi.length ? pi[(R() * pi.length) | 0] : -1; }
       if (slot < 0 || !free.includes(slot)) continue;
       const old = bar[slot];
@@ -6532,6 +6541,7 @@
       else if (mode === 'setup') want = s => (missNeeds.length && missNeeds.some(n => tagGives(s).has(n))) || (coNeeds.length && coNeeds.some(st => st === 'any_condition' ? COMBO_COND_STATES.some(c => s.pr.includes(c)) || s.f.has('condition_apply') : s.pr.includes(st)));
       else if (mode === 'synergy') want = s => !!(s.tg && s.tg.needs.some(n => !TAG_FIGHT.has(n) && restG.has(n))) || rest.some(x => x.tg && x.tg.needs.some(n => !TAG_FIGHT.has(n) && tagGives(s).has(n)));
       else if (mode === 'energy') want = s => (s.en || 0) < (old.en || 0) || !!(s.tg && (s.tg.fn.includes('e_gain_self') || s.tg.fn.includes('e_cost_cut')));
+      else if (mode === 'idea') want = mmShort ? (s => isMinionMaking(s) && /^Animate /i.test(s.n)) : (s => !!(s.tg && s.tg.fn.some(f => ideaFill.includes(f))));
       // filter first: a wanted kind of skill (a setup for this payoff, a stance) can be 1 in 50 of the pool
       const src = want ? P.filter(s => s !== old && !!s.e === !!old.e && want(s)) : P;
       if (!src.length) continue;
@@ -6818,7 +6828,7 @@
       if (s.e && m.mustElite && m.mustElite !== name && (m.bar || []).some(x => x && x.e && x.n === m.mustElite)) return false;
       if (s.e && (m.bar || []).some(x => x && x.e && x.n !== name)) return false;
       // v31: never overwrite a minion skill just planted (the upkeep plant used to replace the 2nd creator in the last slot)
-      let slot = (m.bar || []).map((x, j) => j).reverse().find(j => m.bar[j] && !m.bar[j].e && !isMinionMaking(m.bar[j]) && !isMinionUpkeep(m.bar[j]) && !(m._locks || []).some(l => l.n === m.bar[j].n));
+      let slot = (m.bar || []).map((x, j) => j).reverse().find(j => m.bar[j] && !m.bar[j].e && !isMinionMaking(m.bar[j]) && !isMinionUpkeep(m.bar[j]) && !(m._locks || []).some(l => l.n === m.bar[j].n) && !(m.mustSkills || []).includes(m.bar[j].n));
       if (s.e) slot = (m.bar || []).findIndex(x => x && x.e && !(m._locks || []).some(l => l.n === x.n));
       if (slot == null || slot < 0) return false;
       m.bar[slot] = s;
@@ -7259,7 +7269,8 @@
       return P;
     };
     const mmSeed = Math.max(((settings.teamNeeds || {}).damage || {}).minions | 0, (settings.minimums || {}).minionMasters | 0) > 0
-      || members.some(m => m && m.plannedRole === 'minion' && m.primary === 'Necromancer'); // v420.69.42: random-mix minion slots
+      || members.some(m => m && m.plannedRole === 'minion' && m.primary === 'Necromancer')
+      || members.some(m => m && m._idea && m.requestedRole === 'minion'); // v420.69.42: a minion idea (any primary with Necromancer) is seeded like a planned minion master // v420.69.42: random-mix minion slots
     // [req 2] Needs drive the GA from generation 0: half of the first population is drawn with every requested
     // skill need biased in, and every child is mutated with a bias toward the needs it is still short on.
     const allNeedPreds = unmetNeedPreds([], settings.teamNeeds, true);
@@ -8793,6 +8804,7 @@
   // A skill's explicit gives plus what its type and functions imply (a Dual attack enables dual follow-ups, a knockdown
   // knocks foes down, a hex hexes...). Cached per skill.
   const TAG_FN_GIVES = { knockdown: 'foe_knocked_down', hex: 'foe_hexed', hex_aoe: 'foe_hexed', ench_self: 'self_enchanted', ench_ally: 'ally_enchanted', ench_party: 'ally_enchanted', minion_make: 'minions', pet_core: 'pet', cond_bleeding: 'foe_bleeding', cond_burning: 'foe_burning', cond_blind: 'foe_blind', cond_crippled: 'foe_crippled', cond_dazed: 'foe_dazed', cond_deep_wound: 'foe_deep_wound', cond_disease: 'foe_diseased', cond_poison: 'foe_poisoned', cond_weakness: 'foe_weak', cond_cracked_armor: 'foe_cracked', weapon_spell: 'weapon_spell_on', item_spell: 'holding_item' };
+  const CREATURE_SKILLS = new Set(['Explosive Growth', 'Boon of Creation', "Spirit's Gift", 'Signet of Creation', 'Swap']);
   function tagGives(s) {
     if (s._tgGives) return s._tgGives;
     const g = new Set(s.tg ? s.tg.gives : []);
@@ -8821,6 +8833,9 @@
     if (st === 'self_attacking') return bar.some(x => x !== s && x.isAttack) || s.isAttack;
     if (st === 'self_casting') return bar.some(x => x !== s && /spell|hex|enchant|signet|well|ward|glyph/i.test(x.t));
     if (g.has(st)) return true;
+    // v420.69.42: "create a creature" (Explosive Growth, Boon of Creation, Spirit's Gift) and "summoned creature you
+    // control" (Signet of Creation, Swap) are met by minions as well as spirits.
+    if (st === 'spirit' && CREATURE_SKILLS.has(s.n) && g.has('minions')) return true;
     if (ts && ts.tg && TAG_TEAM_OK.has(st)) {
       if (ts.tg.get(st)) return true;
       if (st === 'foe_conditioned' && TAG_FOE_CONDS.some(c => ts.tg.get(c))) return true;

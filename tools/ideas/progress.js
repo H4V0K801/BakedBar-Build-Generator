@@ -22,10 +22,10 @@ for (const p of PROFS) {
 const pct = x => Math.round(Math.max(0, Math.min(1, x)) * 100);
 const write = written / 2500, check = passed / 2500, mw = 0.5 * (st.wire || 0) + 0.5 * merged / 10;
 const overall = 0.55 * write + 0.2 * check + 0.15 * mw + 0.1 * (st.fixes || 0);
-// Rough usage estimate (AMG asked for one even though the real balance can't be read). Model, from what was observed:
-// on the old plan, 10 threads fanning out 20 agents each used a whole 5-hour window in about 4 minutes, about
-// 40 thread-minutes, or about 160 thread-minutes at 5 agents per thread. The upgrade is taken as about 4x that.
-// This session counts as half a thread. Threads' start and end times are kept in progress-state.json.
+// Rough usage estimate (AMG asked for one even though the real balance can't be read). Calibrated on what was seen:
+// on 2026-12-06 three threads with Fable writers (counted 1.5x) plus this session (0.5x) ran out the upgraded window
+// in about 43 minutes, about 275 weighted thread-minutes per 5-hour window. Start and end times live in
+// progress-state.json.
 const U = Object.assign({ windowStart: '2026-12-06T18:30:00Z', windowHours: 5, capacity: 640, usedBefore: 0.25, running: {} }, st.usage || {});
 const now = Date.now(), H = U.windowHours * 3600e3;
 let ws = Date.parse(U.windowStart), used0 = U.usedBefore;
