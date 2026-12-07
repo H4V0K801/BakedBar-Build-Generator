@@ -7605,12 +7605,20 @@
       try {
         const spec0 = JSON.parse(JSON.stringify(spec || []));
         const r = generatePartyGA(spec, settings, seed, prev, opts);
-        // v420.69.42 safety net: an idea that built a weak bar or broke the rule check is dropped, and the party is
-        // built again with that slot left to the normal search. The first try is never shown.
+        // v420.69.42 safety net: an idea that built a weak bar or broke the rule check is dropped, and that slot is
+        // built again by the normal search (a one-slot re-roll, so the rest of the party stays as built and the retry
+        // costs about a tenth of a full Generate). The first try is never shown.
         if (r && r._ideaRetry && r._ideaRetry.length && !(opts && (opts._noIdea || (opts.cancelled && opts.cancelled())))) {
-          const r2 = generatePartyGA(spec0, settings, seed == null ? null : seed + 1, prev, Object.assign({}, opts || {}, { _noIdea: new Set(r._ideaRetry) }));
-          if (r2) r2._ideaRetried = r._ideaRetry.slice();
-          return r2;
+          const noIdea = new Set(r._ideaRetry);
+          let cur = r;
+          for (const i of r._ideaRetry) {
+            if (opts && opts.cancelled && opts.cancelled()) break;
+            const ri = generatePartyGA(JSON.parse(JSON.stringify(spec0)), settings, seed == null ? null : seed + 1 + i,
+              { members: cur.members, allegiance: cur.allegiance, reroll: i }, Object.assign({}, opts || {}, { _noIdea: noIdea }));
+            if (ri && ri.members && ri.members.length === cur.members.length) cur = ri;
+          }
+          cur._ideaRetried = r._ideaRetry.slice();
+          return cur;
         }
         return r;
       } finally { memoReset(false); }
