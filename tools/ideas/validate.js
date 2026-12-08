@@ -47,7 +47,7 @@ for (const x of ideas) {
     if (s.e) elites.push(s);
     if (s.p !== 'Common' && s.p !== x.p) otherProfs.add(s.p);
     const grip = s.p !== x.p && s.a === PRIMARY_ATTR[s.p];
-    if (s.a && !grip) lines.add(s.a);
+    if (s.a && s.a !== 'No Attribute' && !grip) lines.add(s.a); // SPEC rule 4: no-attribute skills don't count as a line
   }
   if (otherProfs.size > 1) E(x, 'the core uses skills from ' + [...otherProfs].join(' and ') + '; a bar has only one secondary');
   const X = otherProfs.size === 1 ? [...otherProfs][0] : null;
