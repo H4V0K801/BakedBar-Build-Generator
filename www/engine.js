@@ -414,6 +414,8 @@
   // Dervish +5; Paragon, Elementalist, Monk, Mesmer, Necromancer and Ritualist +10. Pips are in PIPS.
   const ARMOR_ENERGY = { Warrior: 0, Ranger: 5, Assassin: 5, Dervish: 5 };
   const PIP_RATE = 1 / 3;
+  // A8: inherent maximum energy of a caster's off-hand focus (+12, attribute requirement) and of a staff (+10).
+  const FOCUS_ENERGY = 12, STAFF_ENERGY = 10;
   const DMG_LABEL = /^(?:\+ |Additional |Conditional |Maximum )?(?:Armor-ignoring |Piercing |Slashing |Shadow |Fire |Cold |Lightning |Earth |Holy )?Damage(?:\s*\([^)]+\))?$/i;
   const IGNORE_DMG_LABEL = /reduction|increased damage|%|if blocked/i;
   const COMBO_COND_STATES = ['bleeding', 'crippled', 'burning', 'weakness', 'deep wound', 'blind', 'poison', 'dazed', 'disease', 'cracked armor'];
@@ -535,15 +537,61 @@
     if (counts.physical) kinds.push('physical');
     return { counts, dominant, kinds, efficiency: nEff ? Math.round((effSum / nEff) * 10) / 10 : 0, damage: Math.round(dmgSum) };
   }
+  const EGAIN_ROWS = new WeakMap(); // A8: the skill's energy-gain rows, found once per skill (energyBudget runs per evaluation)
   function energyGainOnSkill(s, rank) {
+    let rows = EGAIN_ROWS.get(s);
+    if (!rows) { rows = (s.pg || []).filter(row => /^(Energy gain|Max Energy gain|Energy stolen)$/i.test(row[0] || '')); EGAIN_ROWS.set(s, rows); }
     let best = 0;
-    for (const row of (s.pg || [])) {
+    for (const row of rows) {
       // Only raw energy numbers (typically 1–15). Tables of 100+ are percents or mislabeled healing (Aura of Restoration).
-      if (!/^(Energy gain|Max Energy gain|Energy stolen)$/i.test(row[0] || '')) continue;
       const v = pgAt(row, rank);
       if (v > 0 && v <= 30) best = Math.max(best, v);
     }
     return best;
+  }
+  // A8 (R4): how a skill is used in the fight window. Spirits (binding and nature rituals) and hexes are put down at
+  // the start of every fight and again when ready, whatever else they are tagged with (Dissonance carries
+  // 'interrupt', Union 'protect_others'). Heals, protection, removal, reactive interrupts and conditional skills are
+  // cast on demand, a res rarely, everything else on most recharges.
+  function energyDuty(s) {
+    if (s.f.has('resurrection')) return { first: 0.15, duty: 0.15 };
+    if (s.spirit || /ritual/i.test(s.t || '') || (s.f.has('hex_apply') && !s.f.has('heal_ally') && !s.f.has('heal_party'))) return { first: 1, duty: 0.85 };
+    if (s.f.has('heal_ally') || s.f.has('heal_party') || s.f.has('protect_others') || s.f.has('condition_removal') || s.f.has('hex_removal') || s.f.has('interrupt') || s.f.has('heal_self') || s.f.has('conditional')) return { first: 0.5, duty: 0.5 };
+    return { first: 1, duty: 0.85 };
+  }
+  // A8 (R4): casts in a fight of T seconds. The first cast comes at the start of the fight, so a 45 s recharge spirit
+  // costs its full 25 energy in a 20 s fight (the old duty * T / recharge counted 0.38 of a Dissonance, about 9 energy).
+  function fightCasts(s, T) {
+    const d = energyDuty(s), rc = Math.max(s.rc || 0, s.ac || 0, 4);
+    return d.first + d.duty * Math.max(0, T - rc) / rc;
+  }
+  // A8: energy a management skill saves or returns per use, where the skill text gives a number the data's 'Energy
+  // gain' rows miss. Glyph of Lesser Energy / Glyph of Energy (next N spells cost X less), Soul Twisting (binding
+  // rituals cost 15 less, minimum 5), Energy Tap / Energy Drain (2 or 3 energy per point the foe loses).
+  // The skill text is parsed once per skill: { kind: 'spells' | 'binding' | 'drain', n, red, per, nRow, redRow }.
+  const EMGMT = new WeakMap();
+  function energyMgmtKind(s) {
+    let k = EMGMT.get(s);
+    if (k !== undefined) return k;
+    const d = s.d || '', row = re => (s.pg || []).find(r => re.test(r[0] || '')) || null;
+    let mt = /next (?:1\.\.\.)?(\d+)(?:\.\.\.\d+)? spell(?:\[s\]|s)?(?: does not cause Exhaustion and)? costs? (?:\d+\.\.\.)?(\d+)/i.exec(d);
+    if (mt) k = { kind: 'spells', n: +mt[1], red: +mt[2], nRow: row(/^Spells affected$/i), redRow: row(/^Energy reduction$/i) };
+    else if (/your Binding Rituals cost 15 less Energy \(minimum 5\)/i.test(d)) k = { kind: 'binding', n: 3, nRow: row(/^Binding Rituals$/i) };
+    else if ((mt = /gain (\d) Energy for each point of Energy/i.exec(d)) && row(/^Energy loss$/i)) k = { kind: 'drain', per: +mt[1], redRow: row(/^Energy loss$/i) };
+    else k = null;
+    EMGMT.set(s, k);
+    return k;
+  }
+  function energyMgmtOnSkill(s, rank, bar, m) {
+    const k = energyMgmtKind(s);
+    if (!k) return 0;
+    if (k.kind === 'drain') return k.per * pgAt(k.redRow, rank);
+    const n = Math.max(1, k.nRow ? pgAt(k.nRow, rank) : k.n);
+    const costs = (bar || []).filter(x => x && x !== s && (x.en || 0) > 0 && (k.kind === 'spells' ? isSpell(x) : /binding ritual/i.test(x.t || '')))
+      .map(x => (x.en || 0) * energyCostMul(m, x)).sort((a, b) => b - a).slice(0, n);
+    if (k.kind === 'binding') return costs.reduce((a, c) => a + Math.max(0, Math.min(15, c - 5)), 0);
+    const red = k.redRow ? pgAt(k.redRow, rank) : k.red;
+    return costs.reduce((a, c) => a + Math.min(red, c), 0);
   }
   function energyBudget(m, bar, size) {
     bar = bar || (m && m.bar) || [];
@@ -553,16 +601,17 @@
     const parts = ['base 20'];
     const armorE = ARMOR_ENERGY[m.primary] ?? 10;
     if (armorE) { maxE += armorE; parts.push(m.primary + ' armor +' + armorE); }
+    // A8: a caster's off-hand focus has +12 energy and a staff +10 (wiki: Energy, maximum energy table), not +5.
     if (m.equip) {
       const bonus = m.equip.energyBonus || 0;
       if (bonus) { maxE += bonus; parts.push('gear +' + bonus); }
       const w = String(m.equip.weapon || ''), oh = String(m.equip.offhand || '');
-      if (/focus/i.test(oh)) { maxE += 5; parts.push('focus +5'); }
-      else if (/staff/i.test(w)) { maxE += 5; parts.push('staff +5'); }
+      if (/focus/i.test(oh)) { maxE += FOCUS_ENERGY; parts.push('focus +' + FOCUS_ENERGY); }
+      else if (/staff/i.test(w)) { maxE += STAFF_ENERGY; parts.push('staff +' + STAFF_ENERGY); }
     } else {
       if (!['physical', 'minion'].includes(m.role)) { maxE += 8; parts.push('Radiant +8'); }
       if (m.secMod === 'Energy Storage') { maxE += 15; parts.push('Energy Storage handle +15'); }
-      if (typeof chooseWeapon === 'function' && !chooseWeapon(m, bar)) { maxE += 5; parts.push('focus +5'); }
+      if (typeof chooseWeapon === 'function' && !chooseWeapon(m, bar)) { maxE += FOCUS_ENERGY; parts.push('focus +' + FOCUS_ENERGY); }
     }
     if (m.secMod !== 'Energy Storage' && hasAttrAccess(m, 'Energy Storage')) {
       const es = guessRank(m, 'Energy Storage');
@@ -600,21 +649,23 @@
     for (const s of bar) {
       if (chargesUpkeep(s)) upkeep += FIGHT_S * PIP_RATE;
       const en = s.en || 0;
-      if (en <= 0) continue;
-      nEn++;
+      if (en <= 0 && !s.f.has('energy_self')) continue;
+      if (en > 0) nEn++;
       const cost = en * energyCostMul(m, s);
       // A maintained enchantment is cast once and then held (its upkeep is counted above), not recast on recharge.
       // v420.69.42: on-demand skills (heals, protection, removal, interrupts) are not cast on every recharge, and a res
-      // is cast rarely; everything else is used most of the time it is ready.
-      const duty = s.f.has('resurrection') ? 0.15
-        : (s.f.has('heal_ally') || s.f.has('heal_party') || s.f.has('protect_others') || s.f.has('condition_removal') || s.f.has('hex_removal') || s.f.has('interrupt') || s.f.has('heal_self') || s.f.has('conditional')) ? 0.5 : 0.85;
-      const uses = s.up ? 1 : duty * FIGHT_S / Math.max(s.rc || 0, s.ac || 0, 4);
+      // is cast rarely; everything else is used most of the time it is ready. A8: every skill used at the start of
+      // the fight is paid in full once (fightCasts), so long-recharge spirits and elites count their real cost.
+      const uses = s.up ? 1 : fightCasts(s, FIGHT_S);
       spend += cost * uses;
       act += (s.ac != null ? s.ac : 0.75) * uses;
       if (s.f.has('energy_self')) {
-        const gain = energyGainOnSkill(s, guessRank(m, s.realAttr)) || Math.min(5, Math.max(2, Math.round(en * 0.5) || 3));
-        // Situational returns (interrupt, enchant-strip, mantra end) do not fire on every GCD.
-        selfIn += Math.min(gain * uses, gain * 2, 30);
+        const rank = guessRank(m, s.realAttr), listed = energyGainOnSkill(s, rank);
+        const mgmt = listed ? 0 : energyMgmtOnSkill(s, rank, bar, m);
+        const gain = listed || mgmt || Math.min(5, Math.max(2, Math.round(en * 0.5) || 3));
+        // Situational returns (interrupt, enchant-strip, mantra end) do not fire on every GCD. A cost cut or drain the
+        // skill text spells out (Glyph of Lesser Energy, Soul Twisting, Energy Tap) counts once per use, at most twice.
+        selfIn += mgmt ? Math.min(gain * Math.max(1, uses), gain * 2, 40) : Math.min(gain * uses, gain * 2, 30);
       }
     }
     if (act > FIGHT_S && act > 0) { const sc = FIGHT_S / act; spend *= sc; selfIn *= sc; }
@@ -629,6 +680,14 @@
       end: Math.round((income - spend) * 10) / 10,
       parts, incParts, upkeep: Math.round(upkeep * 10) / 10
     };
+  }
+  // A8: the party search gave a Sustainable bar +2.5 (+4 for a healer, protector or support) and a Tight one 0. With
+  // the stricter model more bars sit near that line, and the step made the search trade bar quality (and a 4th
+  // attribute line) for crossing it. A Tight bar now earns the bonus in proportion to how close its fight ends to the
+  // Sustainable line (0 at the Burst-only line). The lines are the ones energyRating uses.
+  function energyTightCredit(r, back) {
+    const lo = -Math.max(12, r.maxEnergy * 0.3), hi = Math.max(4, r.maxEnergy * 0.12);
+    return (back ? 4 : 2.5) * Math.max(0, Math.min(1, (r.end - lo) / Math.max(1, hi - lo)));
   }
   function energyRating(m, bar, size) {
     const b = energyBudget(m, bar || (m && m.bar), size);
@@ -1423,6 +1482,150 @@
     if (!line) return false;
     return skillWeaponClass(s) === line || s.weapon === line;
   }
+  // ---------- A9: adrenaline skills (bar review checklist rules 12, 15, 16) ----------
+  // Using an adrenal skill empties it and takes one strike from every other adrenal skill (wiki: Adrenaline), so past
+  // 3 or 4 of them the slow ones (8 strikes) rarely fire. A bar with fewer than 2 attack skills gets 3.
+  const ADREN_CAP = 4, ADREN_CAP_FEW_ATTACKS = 3;
+  // Per-skill flags, worked out once from the skill text: 1 adrenal; 2 makes YOU lose all adrenaline (Yeti Smash,
+  // Hammer Bash, Heavy Blow, Final Thrust, Decapitate, Wild Blow, "On Your Knees!", Burst of Aggression, Meditation,
+  // Inspirational Speech; not Ancestor's Visage, where foes lose it), which wipes every other adrenal skill's charge;
+  // 4 a non-attack skill that gives its user strikes of adrenaline ("Make Your Time!", Rage of the Ntouka, "You Will
+  // Die!", Defensive Stance...), so a bar can charge adrenal skills without hitting; 8 one that does so only under a
+  // shout or chant (Signet of Aggression, Soldier's Defense), which counts when the bar has an energy shout or chant.
+  // Enraging Charge pays out only when you strike, so it is no source.
+  const ADR_FLAGS = new WeakMap();
+  function adrFlags(s) {
+    let f = ADR_FLAGS.get(s);
+    if (f === undefined) {
+      const d = s.d || '';
+      const gives = !s.isAttack && !/when you successfully strike/i.test(d) && /(?:^|[.!]\s+|\byou\s+)gain (?:\d+\.\.\.)*\d+ strikes? (?:worth )?of adrenaline|you gain one strike of adrenaline/i.test(d);
+      f = ((s.ad || 0) > 0 ? 1 : 0) | (/(?:^|[.!]\s+|\byou\s+)lose all adrenaline/i.test(d) ? 2 : 0)
+        | (gives ? (/under the effects of a shout or chant/i.test(d) ? 8 : 4) : 0)
+        | (isShoutChant(s) && !((s.ad || 0) > 0) ? 16 : 0);
+      ADR_FLAGS.set(s, f);
+    }
+    return f;
+  }
+  const isAdrenal = s => !!s && (adrFlags(s) & 1) > 0;
+  const losesAllAdrenaline = s => !!s && (adrFlags(s) & 2) > 0;
+  // Does the bar have a way to charge adrenaline other than weapon hits?
+  function barGivesAdrenaline(bar) {
+    let shoutSrc = false, energyShout = false;
+    for (const x of bar || []) {
+      if (!x) continue;
+      const f = adrFlags(x);
+      if (f & 4) return true;
+      if (f & 8) shoutSrc = true;
+      if (f & 16) energyShout = true;
+    }
+    return shoutSrc && energyShout;
+  }
+  // Skills the user or the idea put on the bar (locks, must-have skills, the must elite): never refused or removed here.
+  function adrenalPinned(m, s) {
+    if (!m || !s) return false;
+    return isLocked(m, s) || (m.mustSkills || []).includes(s.n) || m.mustElite === s.n;
+  }
+  // Adrenaline comes from weapon hits (taking damage gives only 1/25 of a strike per 1% of Health). Martial primaries
+  // swing a weapon between skills; a caster primary (Monk, Necromancer, Mesmer, Elementalist, Ritualist) needs an
+  // attack skill or a skill that gives adrenaline. While a bar is being built, a physical-role member counts as
+  // attacking (its attacks may come later); a finished bar is judged on its skills alone.
+  const buildsAsFighter = m => !!m && (m.role === 'physical' || m.role === 'melee' || m.role === 'ranged');
+  function canChargeAdrenaline(m, bar, building) {
+    if (!m || MARTIAL_PROFS.has(m.primary) || (building && buildsAsFighter(m))) return true;
+    return (bar || []).some(x => x && x.isAttack) || barGivesAdrenaline(bar);
+  }
+  const adrenalCapFor = nAttacks => (nAttacks >= 2 ? ADREN_CAP : ADREN_CAP_FEW_ATTACKS);
+  // legalAdd hook: may s join bar? Pinned skills always may. The fill never goes past the cap (pinned adrenal skills
+  // count toward it, so an idea core with 4 of them gets no more), never mixes a "lose all adrenaline" skill with
+  // another adrenal skill, gives no adrenal skill to a bar that cannot charge it, and never swaps out the last attack
+  // that charges the free adrenal skills already on a caster's bar.
+  function adrenalineAddOK(m, bar, s) {
+    if (!s) return true;
+    const fs = adrFlags(s), martial = !m || MARTIAL_PROFS.has(m.primary);
+    if (!(fs & 3) && (martial || s.isAttack || (fs & 4))) return true; // most skills: nothing to check
+    if (adrenalPinned(m, s)) return true;
+    let nAd = 0, nAtk = s.isAttack ? 1 : 0, wiper = false, freeAd = false, charge = martial || !!(fs & 4) || !!s.isAttack || buildsAsFighter(m);
+    let shoutSrc = !!(fs & 8), energyShout = !!(fs & 16);
+    for (const x of bar || []) {
+      if (!x) continue;
+      const f = adrFlags(x);
+      if (f & 1) { nAd++; if (!freeAd && !adrenalPinned(m, x)) freeAd = true; }
+      if (f & 2) wiper = true;
+      if (x.isAttack) { nAtk++; charge = true; } else if (f & 4) charge = true;
+      if (f & 8) shoutSrc = true;
+      if (f & 16) energyShout = true;
+    }
+    if (shoutSrc && energyShout) charge = true;
+    if (fs & 1) {
+      if (nAd + 1 > adrenalCapFor(nAtk) || wiper || !charge) return false;
+    } else if (!charge && freeAd) return false;
+    if ((fs & 2) && nAd > 0) return false;
+    return true;
+  }
+  // Indexes of free skills that break the rules on a finished bar (pinned names are never listed): with nothing to
+  // charge them, every free adrenal skill; a "lose all adrenaline" skill beside another adrenal skill, the free wipers
+  // (or, when a wiper is pinned, every free adrenal skill and wiper); past the cap, the slowest free adrenal skills.
+  function adrenalineViolations(m, bar, pinned) {
+    if (!(bar || []).some(x => x && (adrFlags(x) & 3))) return [];
+    const pin = s => (pinned && pinned.has(s.n)) || adrenalPinned(m, s);
+    const idx = [], live = bar.map((s, i) => ({ s, i })).filter(x => x.s);
+    const rest = () => live.filter(x => !idx.includes(x.i));
+    const drop = arr => arr.filter(x => !pin(x.s) && !idx.includes(x.i)).forEach(x => idx.push(x.i));
+    if (!canChargeAdrenaline(m, live.map(x => x.s), false)) drop(live.filter(x => isAdrenal(x.s)));
+    const W = rest().filter(x => losesAllAdrenaline(x.s));
+    if (W.some(w => rest().some(x => x !== w && isAdrenal(x.s)))) {
+      if (W.some(w => pin(w.s))) drop(rest().filter(x => isAdrenal(x.s) || losesAllAdrenaline(x.s)));
+      else drop(W);
+    }
+    const ad = rest().filter(x => isAdrenal(x.s)), over = ad.length - adrenalCapFor(rest().filter(x => x.s.isAttack).length);
+    if (over > 0) drop(ad.filter(x => !pin(x.s)).sort((a, b) => (b.s.ad - a.s.ad) || ((a.s.pow || 0) - (b.s.pow || 0))).slice(0, over));
+    return idx;
+  }
+  // Post-GA guarantee: a free skill adrenalineViolations lists is swapped for the best legal skill of the same kind
+  // (elite for elite), judged by the bar's score; a healer's or protector's role floor and met team needs are kept.
+  function repairAdrenalineBars(members, plans, allegiance, getPool, settings, frozen, only) {
+    const needsMet = () => (settings && settings.teamNeeds && typeof teamNeedsCoverage === 'function') ? ((teamNeedsCoverage(members, settings.teamNeeds) || {}).items || []).filter(it => it.need > 0 && it.have >= it.need).length : 0;
+    members.forEach((m, i) => {
+      if ((only != null && i !== only) || !m || !m.bar || m.bar.length !== 8 || (frozen && frozen.has(i)) || isBuildLocked(m) || m._frozen) return;
+      const pinned = new Set((((plans && plans[i] && plans[i].placed) || []).map(p => p.s.n)));
+      if (!adrenalineViolations(m, m.bar, pinned).length) return;
+      const size = members.length, ts = teamState(members, i), n0 = needsMet();
+      const P = (getPool || getDefaultPool)(m, allegiance);
+      const val = b => evaluateBar(Object.assign({}, m, { attrs: [] }), b, ts, size).score;
+      let changed = false;
+      for (let guard = 0; guard < 8; guard++) {
+        const slot = adrenalineViolations(m, m.bar, pinned)[0];
+        if (slot == null) break;
+        const old = m.bar[slot], rest = m.bar.filter((_, j) => j !== slot);
+        const cands = P.filter(c => c && c !== old && !!c.e === !!old.e && !rest.some(x => x && x.n === c.n) && legalAdd(m, rest, c, allegiance))
+          .map(c => { const nb = m.bar.slice(); nb[slot] = c; return [nb, val(nb)]; }).sort((a, b) => b[1] - a[1]);
+        let done = false;
+        for (const [nb] of cands.slice(0, 12)) {
+          if ((m.role === 'healer' || m.role === 'protector') && !roleFloorOK(nb, m.role)) continue;
+          const keep = m.bar; m.bar = nb;
+          if (needsMet() < n0) { m.bar = keep; continue; }
+          done = true; changed = true; break;
+        }
+        if (!done) break;
+      }
+      if (changed) { try { finalize(m, allegiance, settings); } catch (e) { /* keep */ } }
+    });
+  }
+  // Rule 12, "prefer an energy attack or a stance for the rest": once a fighter's bar holds 3 adrenal skills, a 4th
+  // (slow ones most) is a weaker pick and an energy attack or a stance a better one. addScore and the GA's weighted
+  // picks both use this.
+  const energyAttackOrStance = s => !isAdrenal(s) && ((s.isAttack && (s.en || 0) > 0) || isStanceSkill(s));
+  const adrenalCount = bar => { let n = 0; for (const x of bar || []) if (x && (adrFlags(x) & 1)) n++; return n; };
+  function adrenalAddAdj(m, bar, s) {
+    if (adrenalCount(bar) < 3) return 0;
+    if (isAdrenal(s)) return adrenalPinned(m, s) ? 0 : -1 - ((s.ad || 0) >= 7 ? 0.5 : 0);
+    return m && m.role === 'physical' && energyAttackOrStance(s) ? 0.6 : 0;
+  }
+  function adrenalPickMul(m, adrN, s) {
+    if (adrN < 3 || !s) return 1;
+    if (isAdrenal(s)) return (s.ad || 0) >= 7 ? 0.4 : 0.6;
+    return m && m.role === 'physical' && energyAttackOrStance(s) ? 1.5 : 1;
+  }
   function legalAdd(m, bar, s, allegiance) {
     if (bar.includes(s)) return false;
     if (s.e && bar.some(x => x.e)) return false;
@@ -1436,6 +1639,7 @@
     const attrs = new Set(bar.map(x => x.realAttr).filter(a => a && !gripLine(m, a))); if (s.realAttr && !gripLine(m, s.realAttr)) attrs.add(s.realAttr);
     if (attrs.size > 4) return false;
     if (isChainy(s) && chainInfo(bar.concat([s]), true).depth >= (ideaPinsChainy(m) ? 5 : 3)) return false; // A14: an idea whose core is a chain may complete it
+    if (!adrenalineAddOK(m, bar, s)) return false; // A9: adrenaline cap, "lose all adrenaline", nothing to charge it
     // v420.69.34: do not open a new attribute line just for a weakly-scaling utility
     // (prefer no-attribute Resurrect over Flesh of My Flesh). A weak res may still
     // open a line if this member has no no-attribute / already-funded res.
@@ -1492,6 +1696,7 @@
     if (s.e) v += 0.8;
     if (s.v) v += 1.2; // PvE-only skills are usually stronger than same-slot profession skills
     if (s.ad && !['physical'].includes(m.role)) v -= 1;
+    v += adrenalAddAdj(m, bar, s); // A9
     if (s.isAttack && m.role !== 'physical') v -= 0.8;
     if (s.f.has('self_condition')) v -= 0.3;
     if (s.t === 'Stance') {
@@ -6113,7 +6318,8 @@
   function pickLegalWeighted(P, m, rest, allegiance, R, eliteMode) {
     if (!P || !P.length) return null;
     const ok = s => s && (eliteMode === 'any' || (eliteMode === 'elite' ? s.e : !s.e)) && legalAdd(m, rest, s, allegiance);
-    const wt = s => skillWeight(s, m);
+    const adrN = adrenalCount(rest);
+    const wt = s => skillWeight(s, m) * adrenalPickMul(m, adrN, s); // A9
     const hit = [];
     const n = P.length;
     for (let t = 0; t < 20 && hit.length < 8; t++) {
@@ -6464,6 +6670,9 @@
         if (!lockNames.has(x.s.n)) next[x.i] = null;
       }
     }
+    // A9: a crossover or mutation can splice in a 5th adrenal skill, a "lose all adrenaline" skill beside other adrenal
+    // skills, or drop a caster's only attack; those free slots are refilled below with skills legalAdd allows.
+    for (const i of adrenalineViolations(m, next, lockNames)) next[i] = null;
     next = restoreIdeaPins(m, next, plan, allegiance); // A14: crossover, mutation and repairs never lose the idea's pins
     if (next.length >= 8 && next.every(Boolean) && next.filter(s => s.e).length <= 1 && next.filter(s => s && s.v).length <= MAX_PVE) {
       return next;
@@ -6618,6 +6827,7 @@
       const back = m.role === 'healer' || m.role === 'protector' || m.role === 'support';
       if (r && r.rating === 'sustainable') sum += back ? 4 : 2.5;
       else if (r && r.rating === 'burst') pen += back ? 7 : 4;
+      else if (r) sum += energyTightCredit(r, back); // A8: Tight earns part of the bonus (was 0)
     });
     pen += partyShapePenalty(members, settings);
     return sum + cov - pen;
@@ -7742,6 +7952,9 @@
         trackPass('topUpSkillNeeds2', () => topUpSkillNeeds(members, settings, allegiance, frozen, getPool, rerollOnly));
       }
     }
+    // A9: the need plants above place skills without legalAdd and can strand an adrenal skill (a Monk protector's
+    // only attack swapped out under "Watch Yourself!"). Swap any such free skill for the best legal one.
+    trackPass('adrenaline', () => repairAdrenalineBars(members, plans, allegiance, getPool, settings, frozen, rerollOnly));
     // v420.69.42: the passes above (need fills, Monk backline swaps, top-ups) can leave a bar weak after the polish.
     // Give any bar under 6 of 10 a few repairs; keep one only if it helps the bar, keeps a healer or protector in
     // its role, and doesn't lose a met team need.
