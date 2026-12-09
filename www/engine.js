@@ -1293,7 +1293,7 @@
     // v420.69.34: do not open a new attribute line just for a weakly-scaling utility
     // (prefer no-attribute Resurrect over Flesh of My Flesh). A weak res may still
     // open a line if this member has no no-attribute / already-funded res.
-    if (!(m && isLocked(m, s)) && s.realAttr && skillScaleKind(s) !== 'strong') {
+    if (!(m && isLocked(m, s)) && !(m && m._ideaLine && (m.mustSkills || []).includes(s.n)) && s.realAttr && skillScaleKind(s) !== 'strong') { // A7: an idea's own add-on (Power Drain) may open its line
       const hasLine = (bar || []).some(x => x && x.realAttr === s.realAttr);
       if (!hasLine && !(isRes(s) && !cheaperResExists(m, bar))) return false;
     }
@@ -2030,9 +2030,39 @@
   }
   // v420.69.42: the preferred line, but only when the bar has a skill in it (or it's the primary attribute).
   function effPref(m, bar) {
+    const il = ideaLineFor(m, bar); if (il) return il; // A7: an idea bar's own line
     const p = m && m.preferredMainAttr; if (!p) return null;
     if (p === PRIMARY[m.primary] || (bar || []).some(s => s && s.realAttr === p)) return p;
     return null;
+  }
+  // A6/A7 build ideas: a bar built from an idea keeps the idea's line (m._ideaLine, set from the slot) in charge. The GA
+  // never re-rolls it and the end-of-run cleanup of search prefs can't clear it. It counts when the bar uses it (a skill
+  // in it, or the weapon the bar wields) or it's the primary attribute.
+  function ideaLineFor(m, bar) {
+    const L = m && m._ideaLine;
+    if (!L || !allowedAttrs(m).has(L)) return null;
+    if (L === PRIMARY[m.primary] || (bar || []).some(s => s && s.realAttr === L)) return L;
+    return WEAPON_ATTR[L] && barUsedAttrs(m, bar).has(L) ? L : null;
+  }
+  // Rule 9 shape of an idea bar's lines. Lines that need points: every non-grip skill line plus the weapon line. A line
+  // with a single non-elite skill (not the idea line, the weapon or the primary attribute) is a utility line.
+  function ideaLineShape(m, bar) {
+    const allowed = allowedAttrs(m), n = new Map();
+    for (const s of (bar || [])) if (s && s.realAttr && allowed.has(s.realAttr)) n.set(s.realAttr, (n.get(s.realAttr) || 0) + 1);
+    const cls = chooseWeapon(m, bar), wa = cls && ATTR_OF_WEAPON[cls];
+    const lines = new Set(n.keys()); if (wa && allowed.has(wa)) lines.add(wa);
+    const il = ideaLineFor(m, bar); if (il) lines.add(il);
+    const single = [...n.keys()].filter(a => n.get(a) === 1 && a !== il && a !== wa && a !== PRIMARY[m.primary] && !(bar || []).some(s => s && s.e && s.realAttr === a));
+    return { lines, single, il };
+  }
+  // A6: a skill in the secondary's primary attribute runs at the grip's rank 5 only. It still works at 5 when its job
+  // doesn't hinge on rank (an interrupt, knockdown, block, energy-cost cut, cleanse...) or the job needs no setup.
+  // Weak at 5: rank-scaled amounts that also need a setup (Spirit's Gift, Boon of Creation heal per creature made).
+  const RANK_FREE_FN = new Set(['interrupt', 'knockdown', 'block', 'shutdown_skill', 'anti_cast', 'anti_attack', 'e_cost_cut', 'cast_speed', 'recharge_cut', 'ias', 'speed', 'speed_party', 'res', 'shadow_step', 'cc_immune', 'spell_immune', 'unblockable', 'hex_remove_ally', 'hex_remove_party', 'hex_remove_self', 'cond_remove_ally', 'cond_remove_self', 'cond_transfer', 'crit_boost', 'attr_boost', 'cond_blind', 'cond_dazed', 'cond_crippled', 'cond_weakness', 'cond_deep_wound', 'cond_cracked_armor', 'cond_bleeding', 'cond_poison', 'cond_burning', 'cond_disease']);
+  function gripRankPoor(m, s) {
+    if (!m || !m.secMod || !s || s.realAttr !== m.secMod || !s.tg) return false;
+    if (skillScaleKind(s) !== 'strong' || !s.tg.cost.includes('weak_alone')) return false;
+    return !s.tg.fn.some(f => RANK_FREE_FN.has(f));
   }
   // Floors that later passes must not steal below: preferred 12, weapon 9, elite 9, scaling lines 8, strong hard-res 8.
   function attrProtectFloors(m, bar) {
@@ -2138,10 +2168,17 @@
     const seen = new Set();
     for (const s of (bar || [])) if (s && s.realAttr && allowed.has(s.realAttr)) seen.add(s.realAttr);
     if (weapon) seen.add(weapon);
-    if (pa && allowed.has(pa) && primaryInherentTarget(m, bar) > 0) seen.add(pa);
+    // A7: on an idea bar the idea's line leads, and at most 3 lines get points (the grip line costs none): the primary
+    // attribute's inherent bonus alone doesn't open a 4th line.
+    const idea = !!(m && m._ideaLine), il = idea ? ideaLineFor(m, bar) : null;
+    if (il) seen.add(il);
+    const paOnlyInherent = pa && !seen.has(pa);
+    let pBase = (pa && allowed.has(pa)) ? primaryInherentTarget(m, bar) : 0;
+    if (idea && paOnlyInherent && pBase > 0 && seen.size >= 3 && !(m.minAttrs && m.minAttrs[pa])) pBase = 0;
+    if (pa && allowed.has(pa) && pBase > 0) seen.add(pa);
     // v420.69.42: a preferred line only counts when the bar uses it (or it's the primary attribute). A stale
     // preference put 12 points into a line with no skills (Fire Magic on an E/R bow bar, Inspiration on a Me/N).
-    const pref = (m.preferredMainAttr && allowed.has(m.preferredMainAttr) && (seen.has(m.preferredMainAttr) || m.preferredMainAttr === pa)) ? m.preferredMainAttr : null;
+    const pref = il || ((m.preferredMainAttr && allowed.has(m.preferredMainAttr) && (seen.has(m.preferredMainAttr) || m.preferredMainAttr === pa)) ? m.preferredMainAttr : null);
 
     const floors = attrProtectFloors(m, bar);
     const caps = {};
@@ -2153,6 +2190,16 @@
     });
     if (pref) delete caps[pref];
     if (weapon) delete caps[weapon];
+    if (idea) {
+      // A7: no other line reaches the idea line's 12, and a line used by one utility skill stops at 8.
+      const shape = ideaLineShape(m, bar);
+      for (const a of seen) {
+        if (a === il) continue;
+        let c = il ? 11 : 12;
+        if (shape.single.includes(a)) c = Math.min(c, 8);
+        if (c < 12) caps[a] = Math.min(caps[a] != null ? caps[a] : 12, c);
+      }
+    }
 
     const rankOf = (attrs, a) => { const e = attrs.find(x => x[0] === a); return e ? e[1] : 0; };
     const setRank = (attrs, a, r) => {
@@ -2186,7 +2233,7 @@
     for (const a of order) attrs = raiseTo(attrs, a, floors[a]);
 
     // Primary inherent baseline from leftovers — never steals from preferred / scaling floors.
-    const pTarget = (pa && allowed.has(pa)) ? primaryInherentTarget(m, bar) : 0;
+    const pTarget = pBase;
     if (pTarget > 0) attrs = raiseTo(attrs, pa, pTarget);
 
     // Leftovers: preferred, weapon, other scaling lines, then primary. Not weak-only lines.
@@ -5925,7 +5972,7 @@
       if (s.e && m._userPref) w += 3;
     }
     if (m && m._weaponLine && skillMatchesWeapon(s, m._weaponLine)) w += 2.5;
-    if (m && m.secMod && usesGrip(m, s)) w += (s.realAttr === m.secMod ? 1.2 : 0.8); // v420.69.42: make use of the free +5 from the grip
+    if (m && m.secMod && usesGrip(m, s) && !(m._ideaLine && gripRankPoor(m, s))) w += (s.realAttr === m.secMod ? 1.2 : 0.8); // v420.69.42: make use of the free +5 from the grip (A6: not for idea-bar skills weak at rank 5)
     if (m && s.realAttr && skillScaleKind(s) !== 'strong') {
       const bar = m.bar || [];
       if (!bar.some(x => x && x.realAttr === s.realAttr)) w = Math.max(0.15, w * 0.25);
@@ -6108,6 +6155,40 @@
       && m._heroAI && !m.leader && m.primary === 'Assassin') pen += 10;
     return pen;
   }
+  // A6/A7 (checklist rules 8 to 10): search cost for an idea bar that breaks the idea's shape: more than 3 lines that
+  // need points (the grip line needs none), the idea's line unused, a line held by one utility skill, the secondary
+  // taking over, and grip-line skills that are weak at the grip's rank 5. The secondary brings at most 3 of the 8
+  // skills, or one more than the idea's own secondary core and add-ons (an idea built on the secondary's attacks: 4, or
+  // two more than its own). The idea's own must-have skills never count against it.
+  const IDEA_LINES_PEN = 12, IDEA_NOLINE_PEN = 6, IDEA_SINGLE_PEN = 2, IDEA_SEC_PEN = 8, IDEA_GRIP_PEN = 6;
+  let SKILL_OF_NAME = null, SKILL_OF_DB = null;
+  function skillOfName(n) {
+    if (!SKILL_OF_NAME || SKILL_OF_DB !== DB) { SKILL_OF_DB = DB; SKILL_OF_NAME = new Map(); for (const k of ((DB && DB.all) || [])) if (!SKILL_OF_NAME.has(k.n)) SKILL_OF_NAME.set(k.n, k); }
+    return SKILL_OF_NAME.get(n) || null;
+  }
+  function ideaSecCap(m) {
+    let n = 0, atk = false;
+    for (const nm of new Set(m.mustSkills || [])) { const k = skillOfName(nm); if (k && k.p === m.secondary) { n++; if (k.isAttack) atk = true; } }
+    return atk ? Math.max(4, n + 2) : Math.max(3, n + 1); // an idea that fights with the secondary's attacks may bring more of them
+  }
+  function ideaShapePenalty(m) {
+    if (!m || !m._ideaLine || m._frozen || !(m.bar || []).length) return 0;
+    const must = new Set(m.mustSkills || []);
+    // judged with the idea's must-have skills in place, so dropping one of them never looks like a fix
+    const bar = m.bar.filter(Boolean), names = new Set(bar.map(s => s.n)), full = bar.slice();
+    for (const nm of must) if (!names.has(nm)) { const k = skillOfName(nm); if (k) full.push(k); }
+    const sh = ideaLineShape(m, full);
+    let pen = 0;
+    if (sh.lines.size > 3) pen += IDEA_LINES_PEN * (sh.lines.size - 3);
+    if (!sh.il) pen += IDEA_NOLINE_PEN;
+    pen += IDEA_SINGLE_PEN * sh.single.filter(a => !full.some(s => s.realAttr === a && must.has(s.n))).length;
+    if (m.secondary && m.secondary !== 'None') {
+      const secN = full.filter(s => s.p === m.secondary).length, cap = ideaSecCap(m);
+      if (secN > cap) pen += IDEA_SEC_PEN * (secN - cap);
+    }
+    pen += IDEA_GRIP_PEN * bar.filter(s => !must.has(s.n) && gripRankPoor(m, s)).length;
+    return pen;
+  }
   // NB-11 fix 4: armor-aware melee penalty (3+ melee attacks on a 60-armor primary; lighter on a Ranger).
   function armorMeleePenalty(m) {
     if (!m || m._frozen || isBuildLocked(m) || (m._pool && m._pool !== 'random') || (m.forcedBar && m.forcedBar.length) || userAsksMelee(m)) return 0;
@@ -6229,7 +6310,7 @@
   const SYN_BONUS = 0.25; // search-only reward (1-10 bar points) per working setup -> payoff pair on the bar (up to 3)
   // search-only adjustment on the raw scale: skills nothing sets up cost, working setup -> payoff pairs earn
   const GRIP_BONUS = 0.15; // search-only reward per skill that uses the grip's free +5 (up to 3)
-  function gripN(m, bar) { return m && m.secMod ? Math.min(3, (bar || []).filter(s => usesGrip(m, s)).length) : 0; }
+  function gripN(m, bar) { return m && m.secMod ? Math.min(3, (bar || []).filter(s => usesGrip(m, s) && !(m._ideaLine && gripRankPoor(m, s))).length) : 0; }
   function pairCount(bar) {
     if (!SP_MEMO) return Math.min(3, setupPayoffs(bar, 3).length);
     const k = barKey(bar); let v = SP_MEMO.get(k);
@@ -6289,6 +6370,7 @@
       if (m._favorAoe) sum += 0.5 * (m.bar || []).filter(s => s && s.f && isAoeDamage(s)).length;
       pen += primaryFirstPenalty(m); // NB-11 fix 1
       pen += armorMeleePenalty(m);   // NB-11 fix 4
+      pen += ideaShapePenalty(m);    // A6/A7
       {
         const snap = (m.attrs && m.attrs.length) ? m : Object.assign({}, m, { attrs: typeof solveAttributes === 'function' ? solveAttributes(m, m.bar || []) : [], bar: m.bar || [] });
         const uf = unfundedProfessionSkills(snap).length;
@@ -6408,7 +6490,7 @@
         dirty = true;
       }
     }
-    if (R() < 0.12 && !out._userPref && out.requestedRole !== 'minion' && out.identity !== 'minion' && out.identity !== 'discord_mm' && out.identity !== 'panic_mesmer') {
+    if (R() < 0.12 && !out._userPref && !out._ideaLine && out.requestedRole !== 'minion' && out.identity !== 'minion' && out.identity !== 'discord_mm' && out.identity !== 'panic_mesmer') {
       // NB-11 fix 1: a search-picked main attribute comes from the primary's own lines only (never a secondary line).
       const priAttrs = new Set(C.PROF_ATTRS[out.primary] || []);
       const used = [...(barUsedAttrs(out, out.bar) || [])].filter(a => priAttrs.has(a));
@@ -6576,7 +6658,7 @@
       if (R() < 0.45 && other.primary === child[i].primary && other.secondary === child[i].secondary) {
         child[i].bar = other.bar.slice();
         // NB-11 fix 1: carry the search flag with the preference so the end-of-run cleanup sees it; a user pick stays.
-        if (!child[i]._userPref) { child[i].preferredMainAttr = other.preferredMainAttr; if (other._gaPref) child[i]._gaPref = true; else delete child[i]._gaPref; }
+        if (!child[i]._userPref && !child[i]._ideaLine) { child[i].preferredMainAttr = other.preferredMainAttr; if (other._gaPref) child[i]._gaPref = true; else delete child[i]._gaPref; }
         changed = true;
       } else if (child[i].bar.length === 8 && other.bar.length === 8) {
         const start = Math.floor(R() * 6), len = 2 + Math.floor(R() * 3);
@@ -6680,7 +6762,8 @@
       _favorAoe: !!(settings.teamNeeds && settings.teamNeeds.favorAoe),
       _softBackline: specX._softBackline || null, // NB-11 fix 2
       _secFree: !!specX._secUnlocked, // NB-11 fix 11: Random secondary the need top-up may swap
-      _idea: specX._idea || null, _ideaFill: specX._ideaFill || null // v420.69.42 build-idea library
+      _idea: specX._idea || null, _ideaFill: specX._ideaFill || null, // v420.69.42 build-idea library
+      _ideaLine: (specX._idea && specX.preferred) || null // A6/A7: the idea's line stays in charge of this bar
     };
     ensureWeaponLine(m, null);
     return m;
@@ -7464,7 +7547,7 @@
         const lin = mapBarScoreLinear(evaluateBar(Object.assign({}, m, { attrs: [] }), m.bar, teamState(members, i), members.length).score);
         if (lin < IDEA_MIN || ruleErrN(m, m.bar, i) > 0) {
           if (!(opts._noIdea && opts._noIdea.has(i))) ideaRetry.push(i);
-          m._idea = null; m._ideaFill = null; m.mustSkills = []; m.mustElite = null; m.forcedBar = [];
+          m._idea = null; m._ideaFill = null; m._ideaLine = null; m.mustSkills = []; m.mustElite = null; m.forcedBar = [];
         }
       });
     });
