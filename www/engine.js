@@ -1123,14 +1123,56 @@
     if (!m) return null;
     if (m.preferredMainAttr && WEAPON_ATTR[m.preferredMainAttr]) {
       m._weaponLine = WEAPON_ATTR[m.preferredMainAttr];
+      // v420.69.43: remember a user's or idea's weapon line (a search-picked main attribute can replace it later), so a
+      // bar of plain attacks still swings that weapon (war-06-016, line Swordsmanship, got an axe).
+      if (!m._gaPref) m._prefWeapon = m._weaponLine;
       return m._weaponLine;
     }
     if (m._weaponLine) return m._weaponLine;
+    // v420.69.43: skills the bar must carry (locks, an idea's core) decide the weapon: their weapon line if they name
+    // one, else a line of their kind (melee cores never get a bow line).
+    const must = mustWeaponNeed(m);
+    if (must.line) { m._weaponLine = must.line; return must.line; }
     const physical = m.role === 'physical' || m.requestedRole === 'physical' || !!m.physKind;
-    const tmp = physical && m.role !== 'physical' ? Object.assign({}, m, { role: 'physical' }) : m;
+    let tmp = physical && m.role !== 'physical' ? Object.assign({}, m, { role: 'physical' }) : m;
+    if (must.kind && !tmp.physKind) tmp = Object.assign({}, tmp, { physKind: must.kind });
     const line = pickWeaponLine(tmp, R);
-    if (line) m._weaponLine = line;
-    return m._weaponLine || null;
+    // v420.69.43 (A2): without a random source (the member shell) the pick is the primary's first weapon, so a W/D or
+    // A/D physical slot never got a scythe. For those pairs the line is left open and the seeded call that follows draws
+    // it (a scythe hits up to 3 adjacent foes). Other pairs keep the primary's weapon.
+    const scytheOpen = !R && m.secondary === 'Dervish' && (m.primary === 'Warrior' || m.primary === 'Assassin');
+    if (line && !scytheOpen) m._weaponLine = line;
+    return m._weaponLine || line || null;
+  }
+  // The weapon line (or kind) the member's locked and must-have skills require.
+  const MUST_WEAPON_MEMO = new Map();
+  function mustWeaponNeed(m) {
+    const names = [].concat(m.mustElite || [], m.mustSkills || [], m.forcedBar || [], m.lockedNames || [], (m._locks || []).map(s => s && s.n)).filter(n => typeof n === 'string');
+    if (!names.length) return { line: null, kind: null };
+    const key = m.primary + '/' + m.secondary + ':' + names.join('|');
+    let out = MUST_WEAPON_MEMO.get(key);
+    if (!out) { out = mustWeaponNeedRaw(m, names); if (MUST_WEAPON_MEMO.size > 2000) MUST_WEAPON_MEMO.clear(); MUST_WEAPON_MEMO.set(key, out); }
+    return out;
+  }
+  function mustWeaponNeedRaw(m, names) {
+    const out = { line: null, kind: null };
+    const skills = (m._locks || []).filter(Boolean);
+    for (const n of names) if (!skills.some(s => s.n === n)) { const s = findNamedSkill(n, m); if (s) skills.push(s); }
+    if (!skills.length) return out;
+    const w = {}; let mel = 0, rng = 0;
+    for (const s of skills) {
+      if (!s || s.t === 'Pet attack') continue;
+      const c = skillWeaponClass(s);
+      if (c && c !== 'melee' && c !== 'ranged') w[c] = (w[c] || 0) + (s.e ? 3 : 1);
+      else if (s.isAttack && c === 'ranged') rng++;
+      else if (s.isAttack) mel++;
+    }
+    let allowed = null; try { allowed = allowedAttrs(m); } catch (e) { /* professions may be incomplete */ }
+    let best = null, bestN = 0;
+    for (const k in w) if (w[k] > bestN && (!allowed || allowed.has(ATTR_OF_WEAPON[k]))) { bestN = w[k]; best = k; }
+    if (best) out.line = best;
+    else if (mel || rng) out.kind = rng > mel ? 'ranged' : 'melee';
+    return out;
   }
   function weaponOK(m, bar, s) {
     const need = attackRequiredAttr(s);
@@ -1182,7 +1224,7 @@
     if (/wielding daggers/i.test(d)) return 'daggers';
     if (/wielding a hammer/i.test(d)) return 'hammer';
     if (/wielding a bow/i.test(d)) return 'bow';
-    if (/wielding a sword/i.test(d)) return 'sword';
+    if (/wielding a sword|have a sword equipped/i.test(d)) return 'sword'; // Riposte, Deadly Riposte: "while you have a sword equipped"
     if (/wielding an? axe/i.test(d)) return 'axe';
     if (/wielding a scythe/i.test(d)) return 'scythe';
     if (/wielding a spear/i.test(d)) return 'spear';
@@ -1250,15 +1292,119 @@
   // Attack-skill majority (elite weighted 3, others 1), including the skill's weapon attribute
   // (some scythe attacks are tagged only as melee) plus "while wielding X" requirements. Else the primary default.
   function chooseWeapon(m, bar) {
+    // No skill names a weapon: a bar that still swings one (plain melee attacks) gets a fitting weapon; others get none,
+    // so no points go to an attribute nothing uses.
+    return namedWeapon(bar) || fallbackWeapon(m, bar);
+  }
+  function namedWeapon(bar) {
     const w = {};
     const add = (k, n) => { if (k && k !== 'melee' && k !== 'ranged') w[k] = (w[k] || 0) + n; };
-    for (const s of bar) add(skillWeaponClass(s), s.e ? 3 : 1);
+    for (const s of (bar || [])) if (s) add(skillWeaponClass(s), s.e ? 3 : 1);
     let best = null, bestN = 0;
     for (const k in w) if (w[k] > bestN) { bestN = w[k]; best = k; }
-    if (best) return best;
-    // No skill uses a weapon line — do not strap on a default martial weapon
-    // that would require spending points in an unused attribute.
+    return best;
+  }
+  // The attribute of a weapon only the fallback picked (no skill on the bar names it), else null.
+  function bareWeaponAttr(m, bar) {
+    if (namedWeapon(bar)) return null;
+    const c = fallbackWeapon(m, bar);
+    return (c && ATTR_OF_WEAPON[c]) || null;
+  }
+  // v420.69.43 (A1, A2): a bar of plain attacks (Strength attacks, Aura Slicer, Soldier's Strike...) still swings a
+  // weapon, and that weapon needs 9 in its attribute for full damage (checklist rule 2). The weapon is the member's
+  // preferred weapon line if it has one, else the weapon a skill on the bar wants (Avatar of Grenth: scythe), else a
+  // weapon of the primary: a Warrior's axe, sword or hammer, an Assassin's daggers, a Dervish's scythe, a Ranger's bow, a
+  // Paragon's spear (the secondary's when the primary has none of that kind). With a Dervish secondary the scythe (hits
+  // up to 3 adjacent foes) is as likely as the primary's weapons. The pick only depends on the member and the bar, so
+  // generation, scoring and the final attributes agree.
+  const NATURAL_WEAPONS = { Warrior: ['axe', 'sword', 'hammer'], Assassin: ['daggers'], Dervish: ['scythe'], Ranger: ['bow'], Paragon: ['spear'] };
+  function nameHash(s) {
+    if (s._nh !== undefined) return s._nh;
+    let h = 7; const n = s.n || ''; for (let i = 0; i < n.length; i++) h = (Math.imul(h, 31) + n.charCodeAt(i)) >>> 0;
+    try { s._nh = h; } catch (e) { /* frozen */ }
+    return h;
+  }
+  // 'melee' or 'ranged' when the bar swings a weapon no skill names, else null. Pet attacks are the pet's.
+  function barSwingKind(m, bar) {
+    let mel = 0, rng = 0;
+    for (const s of (bar || [])) {
+      if (!s || !s.isAttack || s.t === 'Pet attack') continue;
+      const c = skillWeaponClass(s);
+      if (c === 'ranged' || RANGED.has(c)) rng++; else mel++;
+    }
+    if (mel || rng) return rng > mel ? 'ranged' : 'melee';
+    // A Warrior with no attack skills still hits with its weapon to charge its adrenaline skills.
+    if (m && m.primary === 'Warrior' && (bar || []).some(s => s && s.ad > 0)) return 'melee';
     return null;
+  }
+  function fallbackWeapon(m, bar) {
+    if (!m || !m.primary) return null;
+    const kind = barSwingKind(m, bar);
+    if (!kind) return null;
+    let allowed;
+    try { allowed = allowedAttrs(m); } catch (e) { return null; }
+    const fits = c => !!c && (kind === 'melee' ? MELEE : RANGED).has(c) && allowed.has(ATTR_OF_WEAPON[c]);
+    const pc = m.preferredMainAttr && WEAPON_ATTR[m.preferredMainAttr];
+    if (fits(pc)) return pc;
+    if (fits(m._prefWeapon)) return m._prefWeapon;
+    for (const s of bar) { const k = s && attackNeedOf(s); if (k && k !== 'melee' && fits(k)) return k; } // Avatar of Grenth wants a scythe
+    const sec = m.secondary && m.secondary !== 'None' && m.secondary !== 'Random' ? m.secondary : null;
+    const groups = [m.primary, sec].map(p => (p && NATURAL_WEAPONS[p] || []).filter(fits)).filter(g => g.length);
+    if (!groups.length) {
+      const any = ['sword', 'axe', 'hammer', 'scythe', 'daggers', 'bow', 'spear'].filter(fits);
+      return any.length ? any[0] : null;
+    }
+    let h = 0; for (const s of bar) if (s) h = (h + nameHash(s)) >>> 0;
+    h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+    const g = groups.length > 1 && sec === 'Dervish' ? groups[h & 1] : groups[0];
+    return g[(h >>> 1) % g.length];
+  }
+  // v420.69.43 (A11): non-attack skills that only work through the user's own attacks of one kind: Ranger
+  // preparations on arrows, dagger and scythe enchantments, melee-only skills (Warrior's Endurance, Illusionary
+  // Weaponry). Returns the kind: a weapon class, or 'melee' for any melee weapon. Skills with a main effect of their
+  // own ("Fear Me!", Ebon Dust Aura's Blind, Enraging Charge's speed) and ally-targeted ones don't count.
+  const ATTACK_NEED_SKIP = new Set(['"Fear Me!"', 'Ebon Dust Aura', 'Enraging Charge']);
+  function attackNeedOf(s) {
+    if (!s) return null;
+    if (s._nak !== undefined) return s._nak;
+    let k = null;
+    if (!s.isAttack && !ATTACK_NEED_SKIP.has(s.n)) {
+      const d = s.d || '';
+      if (/\byour (next )?arrows?\b|\byour bow attacks/i.test(d) || (s.t === 'Preparation' && wieldedWeapon(s) === 'bow')) k = 'bow';
+      else if (/\byour (next )?spear attacks?|\byour spears?\b/i.test(d)) k = 'spear';
+      else if (/\byour dagger attacks/i.test(d)) k = 'daggers';
+      else if (/\byour scythe attacks|\bwith (your|a) scythe\b|\bscythe attack\b/i.test(d)) k = 'scythe';
+      else if (/\byour melee attacks|\bhit with a melee attack|\byour next (successful )?melee (hit|attack)|\bfor each melee attack/i.test(d)) k = 'melee';
+      else if (s.t === 'Stance' && /attack/i.test(d) && MELEE.has(wieldedWeapon(s) || '')) k = wieldedWeapon(s);
+    }
+    try { s._nak = k; } catch (e) { /* frozen */ }
+    return k;
+  }
+  function attackServes(x, k) {
+    if (!x || !x.isAttack || x.t === 'Pet attack') return false;
+    const c = skillWeaponClass(x);
+    if (k === 'melee') return c === 'melee' || MELEE.has(c);
+    if (MELEE.has(k)) return c === k || c === 'melee';
+    return c === k || c === 'ranged';
+  }
+  // Names of skills on the bar that need attacks of a kind the member doesn't make (Choking Gas on a Monk with no bow
+  // attacks). A matching attack skill on the bar keeps such a skill alive, and so do the member's own weapon swings:
+  // its primary's skills (a Ranger's preparations, a Mesmer's Illusionary Weaponry, an Assassin's Sharpen Daggers) and
+  // skills its primary's weapon serves (Warrior's Endurance on a Dervish's scythe).
+  function attackNeedDead(m, bar) {
+    let out = null;
+    const own = (m && NATURAL_WEAPONS[m.primary]) || [];
+    for (const s of (bar || [])) {
+      const k = s && attackNeedOf(s);
+      if (!k || (m && s.p === m.primary)) continue;
+      if (own.some(c => k === c || (k === 'melee' && MELEE.has(c)))) continue;
+      if (!bar.some(x => x !== s && attackServes(x, k))) (out || (out = [])).push(s.n);
+    }
+    return out;
+  }
+  function deadNames(m, bar, teamHex) {
+    const d = chainInfo(bar, teamHex).dead, w = attackNeedDead(m, bar);
+    return w ? d.concat(w.filter(n => !d.includes(n))) : d;
   }
   function pickWeaponLine(m, R) {
     if (m.preferredMainAttr && WEAPON_ATTR[m.preferredMainAttr]) return WEAPON_ATTR[m.preferredMainAttr];
@@ -1848,7 +1994,7 @@
     }
     let out = enforcePet(m, enforcePref(m, repairDead(m, bar, P, ts, size, allegiance), P, ts, size, allegiance), P, ts, size, allegiance);
     out = enforceStances(m, out, P, ts, size, allegiance);
-    if (chainInfo(out, !!ts.pr.get('hexed')).dead.length) out = repairDead(m, out, P, ts, size, allegiance);
+    if (deadNames(m, out, !!ts.pr.get('hexed')).length) out = repairDead(m, out, P, ts, size, allegiance);
     if (wantsStance(m) && !out.some(isStanceSkill)) out = enforceStances(m, out, P, ts, size, allegiance);
     out = applyQualityPasses(m, out, P, ts, size, allegiance);
     return reseatLocks(m, out);
@@ -1856,7 +2002,7 @@
   function repairDead(m, bar, P, ts, size, allegiance) {
     const hx = !!ts.pr.get('hexed');
     for (let it = 0; it < 6; it++) {
-      const ci = chainInfo(bar, hx); if (!ci.dead.length) break;
+      const ci = { dead: deadNames(m, bar, hx) }; if (!ci.dead.length) break; // v420.69.43: incl. skills with no attacks of their kind
       // replace a dead skill (or, failing that, another non-elite slot, e.g. with the missing lead/off-hand attack)
       // with the best legal skill that leaves fewer dead skills
       const slots = bar.map((s, i) => i).filter(i => !bar[i].e).sort((a, b) => ci.dead.includes(bar[b].n) - ci.dead.includes(bar[a].n));
@@ -1864,7 +2010,7 @@
       for (const i of slots) {
         const rest = bar.filter((_, j) => j !== i), first = ci.dead.includes(bar[i].n);
         const c = P.filter(s => !s.e && legalAdd(m, rest, s, allegiance) && (first ? !s.hard.length : true) && swapOK(m, bar, bar[i], s)).map(s => ({ s, v: addScore(m, rest, s, ts, size) })).sort((a, b) => b.v - a.v).slice(0, first ? 40 : 15);
-        for (const { s } of c) { const nb = rest.slice(); nb.splice(i, 0, s); if (chainInfo(nb, hx).dead.length < ci.dead.length) { bar = nb; fixed = true; break; } }
+        for (const { s } of c) { const nb = rest.slice(); nb.splice(i, 0, s); if (deadNames(m, nb, hx).length < ci.dead.length) { bar = nb; fixed = true; break; } }
         if (fixed) break;
       }
       if (!fixed) break;
@@ -2230,7 +2376,10 @@
     if (pa && allowed.has(pa) && pBase > 0) seen.add(pa);
     // v420.69.42: a preferred line only counts when the bar uses it (or it's the primary attribute). A stale
     // preference put 12 points into a line with no skills (Fire Magic on an E/R bow bar, Inspiration on a Me/N).
-    const pref = il || ((m.preferredMainAttr && allowed.has(m.preferredMainAttr) && (seen.has(m.preferredMainAttr) || m.preferredMainAttr === pa)) ? m.preferredMainAttr : null);
+    // v420.69.43: a preferred weapon line no skill uses (plain attacks) gets its 9, not the leftovers (see bareWeapon).
+    // An idea's own line still leads (A7), even when it's that weapon line.
+    const bareW = weapon && !(bar || []).some(s => s && (s.realAttr === weapon || skillWeaponClass(s) === cls)) ? weapon : null;
+    const pref = il || ((m.preferredMainAttr && allowed.has(m.preferredMainAttr) && m.preferredMainAttr !== bareW && (seen.has(m.preferredMainAttr) || m.preferredMainAttr === pa)) ? m.preferredMainAttr : null);
 
     const floors = attrProtectFloors(m, bar);
     const caps = {};
@@ -2291,8 +2440,11 @@
     // Leftovers: preferred, weapon, other scaling lines, then primary. Not weak-only lines.
     const leftover = [];
     const addL = a => { if (a && allowed.has(a) && !leftover.includes(a)) leftover.push(a); };
-    addL(pref); addL(weapon);
-    for (const a of seen) if (lineScaleKind(bar, a) === 'strong' || a === pref || a === weapon) addL(a);
+    // v420.69.43: a weapon no skill uses (plain attacks) has its 9; it takes leftovers only after the skill lines.
+    const bareWeapon = bareW;
+    addL(pref); if (!bareWeapon) addL(weapon);
+    for (const a of seen) if (a !== bareWeapon && (lineScaleKind(bar, a) === 'strong' || a === pref || a === weapon)) addL(a);
+    addL(bareWeapon);
     if (pTarget > 0) addL(pa);
     for (let n = 0; n < 40; n++) {
       let stepped = false;
@@ -3462,7 +3614,7 @@
       if (isBuildLocked(m)) return;
       const ts = teamState(members, i), P = pool(m).filter(s => !s.k || allegiance !== undefined);
       if (m.preferredMainAttr && !prefOK(m, m.bar)) m.bar = enforcePref(m, m.bar, P, ts, members.length, allegiance);
-      if (chainInfo(m.bar, !!ts.pr.get('hexed')).dead.length) m.bar = repairDead(m, m.bar, P, ts, members.length, allegiance);
+      if (deadNames(m, m.bar, !!ts.pr.get('hexed')).length) m.bar = repairDead(m, m.bar, P, ts, members.length, allegiance);
       if (m.pets) m.bar = enforcePet(m, m.bar, P, ts, members.length, allegiance);
       m.bar = enforceStances(m, m.bar, P, ts, members.length, allegiance);
       m.bar = applyQualityPasses(m, m.bar, P, ts, members.length, allegiance);
@@ -6548,7 +6700,8 @@
     if (R() < 0.12 && !out._userPref && !out._ideaLine && out.requestedRole !== 'minion' && out.identity !== 'minion' && out.identity !== 'discord_mm' && out.identity !== 'panic_mesmer') {
       // NB-11 fix 1: a search-picked main attribute comes from the primary's own lines only (never a secondary line).
       const priAttrs = new Set(C.PROF_ATTRS[out.primary] || []);
-      const used = [...(barUsedAttrs(out, out.bar) || [])].filter(a => priAttrs.has(a));
+      const bare = bareWeaponAttr(out, out.bar); // v420.69.43: not a weapon no skill uses (it only needs its 9)
+      const used = [...(barUsedAttrs(out, out.bar) || [])].filter(a => priAttrs.has(a) && a !== bare);
       if (used.length) { out.preferredMainAttr = used[Math.floor(R() * used.length)]; out._gaPref = true; }
     }
     // A13: now and then, a free slot goes to a skill for an idea fill hint the bar misses
@@ -9149,7 +9302,8 @@
     f.syn = Math.min(syn, 6) / 6;
     f.combos = Math.min(barCombos(bar).length, 3) / 3;
     const ci = chainInfo(bar, !!(ts && ts.pr.get('hexed')));
-    f.dead = ci.dead.length; f.chain3 = ci.depth >= 3 ? 1 : 0;
+    const wdead = attackNeedDead(m, bar); // v420.69.43 (A11)
+    f.dead = ci.dead.length + (wdead ? wdead.length : 0); f.chain3 = ci.depth >= 3 ? 1 : 0;
     const res = bar.filter(s => s.f.has('resurrection')).length;
     f.res1 = res >= 1 ? 1 : 0; f.res2 = Math.max(0, res - 1);
     f.noSelfDef = (['physical', 'minion'].includes(role) && !bar.some(s => s.f.has('heal_self') || isProt(s))) ? 1 : 0;
@@ -9268,6 +9422,7 @@
     const ci = chainInfo(bar, !!ts.pr.get('hexed'));
     if (ci.depth >= 3) { s10 -= (m && m.leader) ? 1.5 : 8; issues.push('strict chain of ' + ci.depth); }
     if (ci.dead.length) { s10 -= 1.0 * ci.dead.length; issues.push('dead: ' + ci.dead.join(', ')); }
+    { const wd = attackNeedDead(ms, bar); if (wd) { s10 -= 1.0 * wd.length; issues.push('dead (no attacks of its kind): ' + wd.join(', ')); } } // v420.69.43 (A11)
     { const up = upkeepIssue(m, bar); if (up) { s10 -= up.level === 'error' ? 5 : 1.2; issues.push(up.text); } }
     if (m && (m.role === 'healer' || m.role === 'protector' || m._forceUA) && (m.primary === 'Monk' || m.secondary === 'Monk') && bar.some(s => s.n === 'Unyielding Aura')) s10 += 0.35;
     const res = bar.filter(s => s.f.has('resurrection')).length; if (res > 1) { s10 -= 0.5 * (res - 1); issues.push('redundant res'); }
