@@ -414,6 +414,8 @@
   // Dervish +5; Paragon, Elementalist, Monk, Mesmer, Necromancer and Ritualist +10. Pips are in PIPS.
   const ARMOR_ENERGY = { Warrior: 0, Ranger: 5, Assassin: 5, Dervish: 5 };
   const PIP_RATE = 1 / 3;
+  // A8: inherent maximum energy of a caster's off-hand focus (+12, attribute requirement) and of a staff (+10).
+  const FOCUS_ENERGY = 12, STAFF_ENERGY = 10;
   const DMG_LABEL = /^(?:\+ |Additional |Conditional |Maximum )?(?:Armor-ignoring |Piercing |Slashing |Shadow |Fire |Cold |Lightning |Earth |Holy )?Damage(?:\s*\([^)]+\))?$/i;
   const IGNORE_DMG_LABEL = /reduction|increased damage|%|if blocked/i;
   const COMBO_COND_STATES = ['bleeding', 'crippled', 'burning', 'weakness', 'deep wound', 'blind', 'poison', 'dazed', 'disease', 'cracked armor'];
@@ -535,15 +537,61 @@
     if (counts.physical) kinds.push('physical');
     return { counts, dominant, kinds, efficiency: nEff ? Math.round((effSum / nEff) * 10) / 10 : 0, damage: Math.round(dmgSum) };
   }
+  const EGAIN_ROWS = new WeakMap(); // A8: the skill's energy-gain rows, found once per skill (energyBudget runs per evaluation)
   function energyGainOnSkill(s, rank) {
+    let rows = EGAIN_ROWS.get(s);
+    if (!rows) { rows = (s.pg || []).filter(row => /^(Energy gain|Max Energy gain|Energy stolen)$/i.test(row[0] || '')); EGAIN_ROWS.set(s, rows); }
     let best = 0;
-    for (const row of (s.pg || [])) {
+    for (const row of rows) {
       // Only raw energy numbers (typically 1–15). Tables of 100+ are percents or mislabeled healing (Aura of Restoration).
-      if (!/^(Energy gain|Max Energy gain|Energy stolen)$/i.test(row[0] || '')) continue;
       const v = pgAt(row, rank);
       if (v > 0 && v <= 30) best = Math.max(best, v);
     }
     return best;
+  }
+  // A8 (R4): how a skill is used in the fight window. Spirits (binding and nature rituals) and hexes are put down at
+  // the start of every fight and again when ready, whatever else they are tagged with (Dissonance carries
+  // 'interrupt', Union 'protect_others'). Heals, protection, removal, reactive interrupts and conditional skills are
+  // cast on demand, a res rarely, everything else on most recharges.
+  function energyDuty(s) {
+    if (s.f.has('resurrection')) return { first: 0.15, duty: 0.15 };
+    if (s.spirit || /ritual/i.test(s.t || '') || (s.f.has('hex_apply') && !s.f.has('heal_ally') && !s.f.has('heal_party'))) return { first: 1, duty: 0.85 };
+    if (s.f.has('heal_ally') || s.f.has('heal_party') || s.f.has('protect_others') || s.f.has('condition_removal') || s.f.has('hex_removal') || s.f.has('interrupt') || s.f.has('heal_self') || s.f.has('conditional')) return { first: 0.5, duty: 0.5 };
+    return { first: 1, duty: 0.85 };
+  }
+  // A8 (R4): casts in a fight of T seconds. The first cast comes at the start of the fight, so a 45 s recharge spirit
+  // costs its full 25 energy in a 20 s fight (the old duty * T / recharge counted 0.38 of a Dissonance, about 9 energy).
+  function fightCasts(s, T) {
+    const d = energyDuty(s), rc = Math.max(s.rc || 0, s.ac || 0, 4);
+    return d.first + d.duty * Math.max(0, T - rc) / rc;
+  }
+  // A8: energy a management skill saves or returns per use, where the skill text gives a number the data's 'Energy
+  // gain' rows miss. Glyph of Lesser Energy / Glyph of Energy (next N spells cost X less), Soul Twisting (binding
+  // rituals cost 15 less, minimum 5), Energy Tap / Energy Drain (2 or 3 energy per point the foe loses).
+  // The skill text is parsed once per skill: { kind: 'spells' | 'binding' | 'drain', n, red, per, nRow, redRow }.
+  const EMGMT = new WeakMap();
+  function energyMgmtKind(s) {
+    let k = EMGMT.get(s);
+    if (k !== undefined) return k;
+    const d = s.d || '', row = re => (s.pg || []).find(r => re.test(r[0] || '')) || null;
+    let mt = /next (?:1\.\.\.)?(\d+)(?:\.\.\.\d+)? spell(?:\[s\]|s)?(?: does not cause Exhaustion and)? costs? (?:\d+\.\.\.)?(\d+)/i.exec(d);
+    if (mt) k = { kind: 'spells', n: +mt[1], red: +mt[2], nRow: row(/^Spells affected$/i), redRow: row(/^Energy reduction$/i) };
+    else if (/your Binding Rituals cost 15 less Energy \(minimum 5\)/i.test(d)) k = { kind: 'binding', n: 3, nRow: row(/^Binding Rituals$/i) };
+    else if ((mt = /gain (\d) Energy for each point of Energy/i.exec(d)) && row(/^Energy loss$/i)) k = { kind: 'drain', per: +mt[1], redRow: row(/^Energy loss$/i) };
+    else k = null;
+    EMGMT.set(s, k);
+    return k;
+  }
+  function energyMgmtOnSkill(s, rank, bar, m) {
+    const k = energyMgmtKind(s);
+    if (!k) return 0;
+    if (k.kind === 'drain') return k.per * pgAt(k.redRow, rank);
+    const n = Math.max(1, k.nRow ? pgAt(k.nRow, rank) : k.n);
+    const costs = (bar || []).filter(x => x && x !== s && (x.en || 0) > 0 && (k.kind === 'spells' ? isSpell(x) : /binding ritual/i.test(x.t || '')))
+      .map(x => (x.en || 0) * energyCostMul(m, x)).sort((a, b) => b - a).slice(0, n);
+    if (k.kind === 'binding') return costs.reduce((a, c) => a + Math.max(0, Math.min(15, c - 5)), 0);
+    const red = k.redRow ? pgAt(k.redRow, rank) : k.red;
+    return costs.reduce((a, c) => a + Math.min(red, c), 0);
   }
   function energyBudget(m, bar, size) {
     bar = bar || (m && m.bar) || [];
@@ -553,16 +601,17 @@
     const parts = ['base 20'];
     const armorE = ARMOR_ENERGY[m.primary] ?? 10;
     if (armorE) { maxE += armorE; parts.push(m.primary + ' armor +' + armorE); }
+    // A8: a caster's off-hand focus has +12 energy and a staff +10 (wiki: Energy, maximum energy table), not +5.
     if (m.equip) {
       const bonus = m.equip.energyBonus || 0;
       if (bonus) { maxE += bonus; parts.push('gear +' + bonus); }
       const w = String(m.equip.weapon || ''), oh = String(m.equip.offhand || '');
-      if (/focus/i.test(oh)) { maxE += 5; parts.push('focus +5'); }
-      else if (/staff/i.test(w)) { maxE += 5; parts.push('staff +5'); }
+      if (/focus/i.test(oh)) { maxE += FOCUS_ENERGY; parts.push('focus +' + FOCUS_ENERGY); }
+      else if (/staff/i.test(w)) { maxE += STAFF_ENERGY; parts.push('staff +' + STAFF_ENERGY); }
     } else {
       if (!['physical', 'minion'].includes(m.role)) { maxE += 8; parts.push('Radiant +8'); }
       if (m.secMod === 'Energy Storage') { maxE += 15; parts.push('Energy Storage handle +15'); }
-      if (typeof chooseWeapon === 'function' && !chooseWeapon(m, bar)) { maxE += 5; parts.push('focus +5'); }
+      if (typeof chooseWeapon === 'function' && !chooseWeapon(m, bar)) { maxE += FOCUS_ENERGY; parts.push('focus +' + FOCUS_ENERGY); }
     }
     if (m.secMod !== 'Energy Storage' && hasAttrAccess(m, 'Energy Storage')) {
       const es = guessRank(m, 'Energy Storage');
@@ -600,21 +649,23 @@
     for (const s of bar) {
       if (chargesUpkeep(s)) upkeep += FIGHT_S * PIP_RATE;
       const en = s.en || 0;
-      if (en <= 0) continue;
-      nEn++;
+      if (en <= 0 && !s.f.has('energy_self')) continue;
+      if (en > 0) nEn++;
       const cost = en * energyCostMul(m, s);
       // A maintained enchantment is cast once and then held (its upkeep is counted above), not recast on recharge.
       // v420.69.42: on-demand skills (heals, protection, removal, interrupts) are not cast on every recharge, and a res
-      // is cast rarely; everything else is used most of the time it is ready.
-      const duty = s.f.has('resurrection') ? 0.15
-        : (s.f.has('heal_ally') || s.f.has('heal_party') || s.f.has('protect_others') || s.f.has('condition_removal') || s.f.has('hex_removal') || s.f.has('interrupt') || s.f.has('heal_self') || s.f.has('conditional')) ? 0.5 : 0.85;
-      const uses = s.up ? 1 : duty * FIGHT_S / Math.max(s.rc || 0, s.ac || 0, 4);
+      // is cast rarely; everything else is used most of the time it is ready. A8: every skill used at the start of
+      // the fight is paid in full once (fightCasts), so long-recharge spirits and elites count their real cost.
+      const uses = s.up ? 1 : fightCasts(s, FIGHT_S);
       spend += cost * uses;
       act += (s.ac != null ? s.ac : 0.75) * uses;
       if (s.f.has('energy_self')) {
-        const gain = energyGainOnSkill(s, guessRank(m, s.realAttr)) || Math.min(5, Math.max(2, Math.round(en * 0.5) || 3));
-        // Situational returns (interrupt, enchant-strip, mantra end) do not fire on every GCD.
-        selfIn += Math.min(gain * uses, gain * 2, 30);
+        const rank = guessRank(m, s.realAttr), listed = energyGainOnSkill(s, rank);
+        const mgmt = listed ? 0 : energyMgmtOnSkill(s, rank, bar, m);
+        const gain = listed || mgmt || Math.min(5, Math.max(2, Math.round(en * 0.5) || 3));
+        // Situational returns (interrupt, enchant-strip, mantra end) do not fire on every GCD. A cost cut or drain the
+        // skill text spells out (Glyph of Lesser Energy, Soul Twisting, Energy Tap) counts once per use, at most twice.
+        selfIn += mgmt ? Math.min(gain * Math.max(1, uses), gain * 2, 40) : Math.min(gain * uses, gain * 2, 30);
       }
     }
     if (act > FIGHT_S && act > 0) { const sc = FIGHT_S / act; spend *= sc; selfIn *= sc; }
@@ -629,6 +680,14 @@
       end: Math.round((income - spend) * 10) / 10,
       parts, incParts, upkeep: Math.round(upkeep * 10) / 10
     };
+  }
+  // A8: the party search gave a Sustainable bar +2.5 (+4 for a healer, protector or support) and a Tight one 0. With
+  // the stricter model more bars sit near that line, and the step made the search trade bar quality (and a 4th
+  // attribute line) for crossing it. A Tight bar now earns the bonus in proportion to how close its fight ends to the
+  // Sustainable line (0 at the Burst-only line). The lines are the ones energyRating uses.
+  function energyTightCredit(r, back) {
+    const lo = -Math.max(12, r.maxEnergy * 0.3), hi = Math.max(4, r.maxEnergy * 0.12);
+    return (back ? 4 : 2.5) * Math.max(0, Math.min(1, (r.end - lo) / Math.max(1, hi - lo)));
   }
   function energyRating(m, bar, size) {
     const b = energyBudget(m, bar || (m && m.bar), size);
@@ -1123,14 +1182,56 @@
     if (!m) return null;
     if (m.preferredMainAttr && WEAPON_ATTR[m.preferredMainAttr]) {
       m._weaponLine = WEAPON_ATTR[m.preferredMainAttr];
+      // v420.69.43: remember a user's or idea's weapon line (a search-picked main attribute can replace it later), so a
+      // bar of plain attacks still swings that weapon (war-06-016, line Swordsmanship, got an axe).
+      if (!m._gaPref) m._prefWeapon = m._weaponLine;
       return m._weaponLine;
     }
     if (m._weaponLine) return m._weaponLine;
+    // v420.69.43: skills the bar must carry (locks, an idea's core) decide the weapon: their weapon line if they name
+    // one, else a line of their kind (melee cores never get a bow line).
+    const must = mustWeaponNeed(m);
+    if (must.line) { m._weaponLine = must.line; return must.line; }
     const physical = m.role === 'physical' || m.requestedRole === 'physical' || !!m.physKind;
-    const tmp = physical && m.role !== 'physical' ? Object.assign({}, m, { role: 'physical' }) : m;
+    let tmp = physical && m.role !== 'physical' ? Object.assign({}, m, { role: 'physical' }) : m;
+    if (must.kind && !tmp.physKind) tmp = Object.assign({}, tmp, { physKind: must.kind });
     const line = pickWeaponLine(tmp, R);
-    if (line) m._weaponLine = line;
-    return m._weaponLine || null;
+    // v420.69.43 (A2): without a random source (the member shell) the pick is the primary's first weapon, so a W/D or
+    // A/D physical slot never got a scythe. For those pairs the line is left open and the seeded call that follows draws
+    // it (a scythe hits up to 3 adjacent foes). Other pairs keep the primary's weapon.
+    const scytheOpen = !R && m.secondary === 'Dervish' && (m.primary === 'Warrior' || m.primary === 'Assassin');
+    if (line && !scytheOpen) m._weaponLine = line;
+    return m._weaponLine || line || null;
+  }
+  // The weapon line (or kind) the member's locked and must-have skills require.
+  const MUST_WEAPON_MEMO = new Map();
+  function mustWeaponNeed(m) {
+    const names = [].concat(m.mustElite || [], m.mustSkills || [], m.forcedBar || [], m.lockedNames || [], (m._locks || []).map(s => s && s.n)).filter(n => typeof n === 'string');
+    if (!names.length) return { line: null, kind: null };
+    const key = m.primary + '/' + m.secondary + ':' + names.join('|');
+    let out = MUST_WEAPON_MEMO.get(key);
+    if (!out) { out = mustWeaponNeedRaw(m, names); if (MUST_WEAPON_MEMO.size > 2000) MUST_WEAPON_MEMO.clear(); MUST_WEAPON_MEMO.set(key, out); }
+    return out;
+  }
+  function mustWeaponNeedRaw(m, names) {
+    const out = { line: null, kind: null };
+    const skills = (m._locks || []).filter(Boolean);
+    for (const n of names) if (!skills.some(s => s.n === n)) { const s = findNamedSkill(n, m); if (s) skills.push(s); }
+    if (!skills.length) return out;
+    const w = {}; let mel = 0, rng = 0;
+    for (const s of skills) {
+      if (!s || s.t === 'Pet attack') continue;
+      const c = skillWeaponClass(s);
+      if (c && c !== 'melee' && c !== 'ranged') w[c] = (w[c] || 0) + (s.e ? 3 : 1);
+      else if (s.isAttack && c === 'ranged') rng++;
+      else if (s.isAttack) mel++;
+    }
+    let allowed = null; try { allowed = allowedAttrs(m); } catch (e) { /* professions may be incomplete */ }
+    let best = null, bestN = 0;
+    for (const k in w) if (w[k] > bestN && (!allowed || allowed.has(ATTR_OF_WEAPON[k]))) { bestN = w[k]; best = k; }
+    if (best) out.line = best;
+    else if (mel || rng) out.kind = rng > mel ? 'ranged' : 'melee';
+    return out;
   }
   function weaponOK(m, bar, s) {
     const need = attackRequiredAttr(s);
@@ -1182,7 +1283,7 @@
     if (/wielding daggers/i.test(d)) return 'daggers';
     if (/wielding a hammer/i.test(d)) return 'hammer';
     if (/wielding a bow/i.test(d)) return 'bow';
-    if (/wielding a sword/i.test(d)) return 'sword';
+    if (/wielding a sword|have a sword equipped/i.test(d)) return 'sword'; // Riposte, Deadly Riposte: "while you have a sword equipped"
     if (/wielding an? axe/i.test(d)) return 'axe';
     if (/wielding a scythe/i.test(d)) return 'scythe';
     if (/wielding a spear/i.test(d)) return 'spear';
@@ -1250,15 +1351,119 @@
   // Attack-skill majority (elite weighted 3, others 1), including the skill's weapon attribute
   // (some scythe attacks are tagged only as melee) plus "while wielding X" requirements. Else the primary default.
   function chooseWeapon(m, bar) {
+    // No skill names a weapon: a bar that still swings one (plain melee attacks) gets a fitting weapon; others get none,
+    // so no points go to an attribute nothing uses.
+    return namedWeapon(bar) || fallbackWeapon(m, bar);
+  }
+  function namedWeapon(bar) {
     const w = {};
     const add = (k, n) => { if (k && k !== 'melee' && k !== 'ranged') w[k] = (w[k] || 0) + n; };
-    for (const s of bar) add(skillWeaponClass(s), s.e ? 3 : 1);
+    for (const s of (bar || [])) if (s) add(skillWeaponClass(s), s.e ? 3 : 1);
     let best = null, bestN = 0;
     for (const k in w) if (w[k] > bestN) { bestN = w[k]; best = k; }
-    if (best) return best;
-    // No skill uses a weapon line — do not strap on a default martial weapon
-    // that would require spending points in an unused attribute.
+    return best;
+  }
+  // The attribute of a weapon only the fallback picked (no skill on the bar names it), else null.
+  function bareWeaponAttr(m, bar) {
+    if (namedWeapon(bar)) return null;
+    const c = fallbackWeapon(m, bar);
+    return (c && ATTR_OF_WEAPON[c]) || null;
+  }
+  // v420.69.43 (A1, A2): a bar of plain attacks (Strength attacks, Aura Slicer, Soldier's Strike...) still swings a
+  // weapon, and that weapon needs 9 in its attribute for full damage (checklist rule 2). The weapon is the member's
+  // preferred weapon line if it has one, else the weapon a skill on the bar wants (Avatar of Grenth: scythe), else a
+  // weapon of the primary: a Warrior's axe, sword or hammer, an Assassin's daggers, a Dervish's scythe, a Ranger's bow, a
+  // Paragon's spear (the secondary's when the primary has none of that kind). With a Dervish secondary the scythe (hits
+  // up to 3 adjacent foes) is as likely as the primary's weapons. The pick only depends on the member and the bar, so
+  // generation, scoring and the final attributes agree.
+  const NATURAL_WEAPONS = { Warrior: ['axe', 'sword', 'hammer'], Assassin: ['daggers'], Dervish: ['scythe'], Ranger: ['bow'], Paragon: ['spear'] };
+  function nameHash(s) {
+    if (s._nh !== undefined) return s._nh;
+    let h = 7; const n = s.n || ''; for (let i = 0; i < n.length; i++) h = (Math.imul(h, 31) + n.charCodeAt(i)) >>> 0;
+    try { s._nh = h; } catch (e) { /* frozen */ }
+    return h;
+  }
+  // 'melee' or 'ranged' when the bar swings a weapon no skill names, else null. Pet attacks are the pet's.
+  function barSwingKind(m, bar) {
+    let mel = 0, rng = 0;
+    for (const s of (bar || [])) {
+      if (!s || !s.isAttack || s.t === 'Pet attack') continue;
+      const c = skillWeaponClass(s);
+      if (c === 'ranged' || RANGED.has(c)) rng++; else mel++;
+    }
+    if (mel || rng) return rng > mel ? 'ranged' : 'melee';
+    // A Warrior with no attack skills still hits with its weapon to charge its adrenaline skills.
+    if (m && m.primary === 'Warrior' && (bar || []).some(s => s && s.ad > 0)) return 'melee';
     return null;
+  }
+  function fallbackWeapon(m, bar) {
+    if (!m || !m.primary) return null;
+    const kind = barSwingKind(m, bar);
+    if (!kind) return null;
+    let allowed;
+    try { allowed = allowedAttrs(m); } catch (e) { return null; }
+    const fits = c => !!c && (kind === 'melee' ? MELEE : RANGED).has(c) && allowed.has(ATTR_OF_WEAPON[c]);
+    const pc = m.preferredMainAttr && WEAPON_ATTR[m.preferredMainAttr];
+    if (fits(pc)) return pc;
+    if (fits(m._prefWeapon)) return m._prefWeapon;
+    for (const s of bar) { const k = s && attackNeedOf(s); if (k && k !== 'melee' && fits(k)) return k; } // Avatar of Grenth wants a scythe
+    const sec = m.secondary && m.secondary !== 'None' && m.secondary !== 'Random' ? m.secondary : null;
+    const groups = [m.primary, sec].map(p => (p && NATURAL_WEAPONS[p] || []).filter(fits)).filter(g => g.length);
+    if (!groups.length) {
+      const any = ['sword', 'axe', 'hammer', 'scythe', 'daggers', 'bow', 'spear'].filter(fits);
+      return any.length ? any[0] : null;
+    }
+    let h = 0; for (const s of bar) if (s) h = (h + nameHash(s)) >>> 0;
+    h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+    const g = groups.length > 1 && sec === 'Dervish' ? groups[h & 1] : groups[0];
+    return g[(h >>> 1) % g.length];
+  }
+  // v420.69.43 (A11): non-attack skills that only work through the user's own attacks of one kind: Ranger
+  // preparations on arrows, dagger and scythe enchantments, melee-only skills (Warrior's Endurance, Illusionary
+  // Weaponry). Returns the kind: a weapon class, or 'melee' for any melee weapon. Skills with a main effect of their
+  // own ("Fear Me!", Ebon Dust Aura's Blind, Enraging Charge's speed) and ally-targeted ones don't count.
+  const ATTACK_NEED_SKIP = new Set(['"Fear Me!"', 'Ebon Dust Aura', 'Enraging Charge']);
+  function attackNeedOf(s) {
+    if (!s) return null;
+    if (s._nak !== undefined) return s._nak;
+    let k = null;
+    if (!s.isAttack && !ATTACK_NEED_SKIP.has(s.n)) {
+      const d = s.d || '';
+      if (/\byour (next )?arrows?\b|\byour bow attacks/i.test(d) || (s.t === 'Preparation' && wieldedWeapon(s) === 'bow')) k = 'bow';
+      else if (/\byour (next )?spear attacks?|\byour spears?\b/i.test(d)) k = 'spear';
+      else if (/\byour dagger attacks/i.test(d)) k = 'daggers';
+      else if (/\byour scythe attacks|\bwith (your|a) scythe\b|\bscythe attack\b/i.test(d)) k = 'scythe';
+      else if (/\byour melee attacks|\bhit with a melee attack|\byour next (successful )?melee (hit|attack)|\bfor each melee attack/i.test(d)) k = 'melee';
+      else if (s.t === 'Stance' && /attack/i.test(d) && MELEE.has(wieldedWeapon(s) || '')) k = wieldedWeapon(s);
+    }
+    try { s._nak = k; } catch (e) { /* frozen */ }
+    return k;
+  }
+  function attackServes(x, k) {
+    if (!x || !x.isAttack || x.t === 'Pet attack') return false;
+    const c = skillWeaponClass(x);
+    if (k === 'melee') return c === 'melee' || MELEE.has(c);
+    if (MELEE.has(k)) return c === k || c === 'melee';
+    return c === k || c === 'ranged';
+  }
+  // Names of skills on the bar that need attacks of a kind the member doesn't make (Choking Gas on a Monk with no bow
+  // attacks). A matching attack skill on the bar keeps such a skill alive, and so do the member's own weapon swings:
+  // its primary's skills (a Ranger's preparations, a Mesmer's Illusionary Weaponry, an Assassin's Sharpen Daggers) and
+  // skills its primary's weapon serves (Warrior's Endurance on a Dervish's scythe).
+  function attackNeedDead(m, bar) {
+    let out = null;
+    const own = (m && NATURAL_WEAPONS[m.primary]) || [];
+    for (const s of (bar || [])) {
+      const k = s && attackNeedOf(s);
+      if (!k || (m && s.p === m.primary)) continue;
+      if (own.some(c => k === c || (k === 'melee' && MELEE.has(c)))) continue;
+      if (!bar.some(x => x !== s && attackServes(x, k))) (out || (out = [])).push(s.n);
+    }
+    return out;
+  }
+  function deadNames(m, bar, teamHex) {
+    const d = chainInfo(bar, teamHex).dead, w = attackNeedDead(m, bar);
+    return w ? d.concat(w.filter(n => !d.includes(n))) : d;
   }
   function pickWeaponLine(m, R) {
     if (m.preferredMainAttr && WEAPON_ATTR[m.preferredMainAttr]) return WEAPON_ATTR[m.preferredMainAttr];
@@ -1277,6 +1482,150 @@
     if (!line) return false;
     return skillWeaponClass(s) === line || s.weapon === line;
   }
+  // ---------- A9: adrenaline skills (bar review checklist rules 12, 15, 16) ----------
+  // Using an adrenal skill empties it and takes one strike from every other adrenal skill (wiki: Adrenaline), so past
+  // 3 or 4 of them the slow ones (8 strikes) rarely fire. A bar with fewer than 2 attack skills gets 3.
+  const ADREN_CAP = 4, ADREN_CAP_FEW_ATTACKS = 3;
+  // Per-skill flags, worked out once from the skill text: 1 adrenal; 2 makes YOU lose all adrenaline (Yeti Smash,
+  // Hammer Bash, Heavy Blow, Final Thrust, Decapitate, Wild Blow, "On Your Knees!", Burst of Aggression, Meditation,
+  // Inspirational Speech; not Ancestor's Visage, where foes lose it), which wipes every other adrenal skill's charge;
+  // 4 a non-attack skill that gives its user strikes of adrenaline ("Make Your Time!", Rage of the Ntouka, "You Will
+  // Die!", Defensive Stance...), so a bar can charge adrenal skills without hitting; 8 one that does so only under a
+  // shout or chant (Signet of Aggression, Soldier's Defense), which counts when the bar has an energy shout or chant.
+  // Enraging Charge pays out only when you strike, so it is no source.
+  const ADR_FLAGS = new WeakMap();
+  function adrFlags(s) {
+    let f = ADR_FLAGS.get(s);
+    if (f === undefined) {
+      const d = s.d || '';
+      const gives = !s.isAttack && !/when you successfully strike/i.test(d) && /(?:^|[.!]\s+|\byou\s+)gain (?:\d+\.\.\.)*\d+ strikes? (?:worth )?of adrenaline|you gain one strike of adrenaline/i.test(d);
+      f = ((s.ad || 0) > 0 ? 1 : 0) | (/(?:^|[.!]\s+|\byou\s+)lose all adrenaline/i.test(d) ? 2 : 0)
+        | (gives ? (/under the effects of a shout or chant/i.test(d) ? 8 : 4) : 0)
+        | (isShoutChant(s) && !((s.ad || 0) > 0) ? 16 : 0);
+      ADR_FLAGS.set(s, f);
+    }
+    return f;
+  }
+  const isAdrenal = s => !!s && (adrFlags(s) & 1) > 0;
+  const losesAllAdrenaline = s => !!s && (adrFlags(s) & 2) > 0;
+  // Does the bar have a way to charge adrenaline other than weapon hits?
+  function barGivesAdrenaline(bar) {
+    let shoutSrc = false, energyShout = false;
+    for (const x of bar || []) {
+      if (!x) continue;
+      const f = adrFlags(x);
+      if (f & 4) return true;
+      if (f & 8) shoutSrc = true;
+      if (f & 16) energyShout = true;
+    }
+    return shoutSrc && energyShout;
+  }
+  // Skills the user or the idea put on the bar (locks, must-have skills, the must elite): never refused or removed here.
+  function adrenalPinned(m, s) {
+    if (!m || !s) return false;
+    return isLocked(m, s) || (m.mustSkills || []).includes(s.n) || m.mustElite === s.n;
+  }
+  // Adrenaline comes from weapon hits (taking damage gives only 1/25 of a strike per 1% of Health). Martial primaries
+  // swing a weapon between skills; a caster primary (Monk, Necromancer, Mesmer, Elementalist, Ritualist) needs an
+  // attack skill or a skill that gives adrenaline. While a bar is being built, a physical-role member counts as
+  // attacking (its attacks may come later); a finished bar is judged on its skills alone.
+  const buildsAsFighter = m => !!m && (m.role === 'physical' || m.role === 'melee' || m.role === 'ranged');
+  function canChargeAdrenaline(m, bar, building) {
+    if (!m || MARTIAL_PROFS.has(m.primary) || (building && buildsAsFighter(m))) return true;
+    return (bar || []).some(x => x && x.isAttack) || barGivesAdrenaline(bar);
+  }
+  const adrenalCapFor = nAttacks => (nAttacks >= 2 ? ADREN_CAP : ADREN_CAP_FEW_ATTACKS);
+  // legalAdd hook: may s join bar? Pinned skills always may. The fill never goes past the cap (pinned adrenal skills
+  // count toward it, so an idea core with 4 of them gets no more), never mixes a "lose all adrenaline" skill with
+  // another adrenal skill, gives no adrenal skill to a bar that cannot charge it, and never swaps out the last attack
+  // that charges the free adrenal skills already on a caster's bar.
+  function adrenalineAddOK(m, bar, s) {
+    if (!s) return true;
+    const fs = adrFlags(s), martial = !m || MARTIAL_PROFS.has(m.primary);
+    if (!(fs & 3) && (martial || s.isAttack || (fs & 4))) return true; // most skills: nothing to check
+    if (adrenalPinned(m, s)) return true;
+    let nAd = 0, nAtk = s.isAttack ? 1 : 0, wiper = false, freeAd = false, charge = martial || !!(fs & 4) || !!s.isAttack || buildsAsFighter(m);
+    let shoutSrc = !!(fs & 8), energyShout = !!(fs & 16);
+    for (const x of bar || []) {
+      if (!x) continue;
+      const f = adrFlags(x);
+      if (f & 1) { nAd++; if (!freeAd && !adrenalPinned(m, x)) freeAd = true; }
+      if (f & 2) wiper = true;
+      if (x.isAttack) { nAtk++; charge = true; } else if (f & 4) charge = true;
+      if (f & 8) shoutSrc = true;
+      if (f & 16) energyShout = true;
+    }
+    if (shoutSrc && energyShout) charge = true;
+    if (fs & 1) {
+      if (nAd + 1 > adrenalCapFor(nAtk) || wiper || !charge) return false;
+    } else if (!charge && freeAd) return false;
+    if ((fs & 2) && nAd > 0) return false;
+    return true;
+  }
+  // Indexes of free skills that break the rules on a finished bar (pinned names are never listed): with nothing to
+  // charge them, every free adrenal skill; a "lose all adrenaline" skill beside another adrenal skill, the free wipers
+  // (or, when a wiper is pinned, every free adrenal skill and wiper); past the cap, the slowest free adrenal skills.
+  function adrenalineViolations(m, bar, pinned) {
+    if (!(bar || []).some(x => x && (adrFlags(x) & 3))) return [];
+    const pin = s => (pinned && pinned.has(s.n)) || adrenalPinned(m, s);
+    const idx = [], live = bar.map((s, i) => ({ s, i })).filter(x => x.s);
+    const rest = () => live.filter(x => !idx.includes(x.i));
+    const drop = arr => arr.filter(x => !pin(x.s) && !idx.includes(x.i)).forEach(x => idx.push(x.i));
+    if (!canChargeAdrenaline(m, live.map(x => x.s), false)) drop(live.filter(x => isAdrenal(x.s)));
+    const W = rest().filter(x => losesAllAdrenaline(x.s));
+    if (W.some(w => rest().some(x => x !== w && isAdrenal(x.s)))) {
+      if (W.some(w => pin(w.s))) drop(rest().filter(x => isAdrenal(x.s) || losesAllAdrenaline(x.s)));
+      else drop(W);
+    }
+    const ad = rest().filter(x => isAdrenal(x.s)), over = ad.length - adrenalCapFor(rest().filter(x => x.s.isAttack).length);
+    if (over > 0) drop(ad.filter(x => !pin(x.s)).sort((a, b) => (b.s.ad - a.s.ad) || ((a.s.pow || 0) - (b.s.pow || 0))).slice(0, over));
+    return idx;
+  }
+  // Post-GA guarantee: a free skill adrenalineViolations lists is swapped for the best legal skill of the same kind
+  // (elite for elite), judged by the bar's score; a healer's or protector's role floor and met team needs are kept.
+  function repairAdrenalineBars(members, plans, allegiance, getPool, settings, frozen, only) {
+    const needsMet = () => (settings && settings.teamNeeds && typeof teamNeedsCoverage === 'function') ? ((teamNeedsCoverage(members, settings.teamNeeds) || {}).items || []).filter(it => it.need > 0 && it.have >= it.need).length : 0;
+    members.forEach((m, i) => {
+      if ((only != null && i !== only) || !m || !m.bar || m.bar.length !== 8 || (frozen && frozen.has(i)) || isBuildLocked(m) || m._frozen) return;
+      const pinned = new Set((((plans && plans[i] && plans[i].placed) || []).map(p => p.s.n)));
+      if (!adrenalineViolations(m, m.bar, pinned).length) return;
+      const size = members.length, ts = teamState(members, i), n0 = needsMet();
+      const P = (getPool || getDefaultPool)(m, allegiance);
+      const val = b => evaluateBar(Object.assign({}, m, { attrs: [] }), b, ts, size).score;
+      let changed = false;
+      for (let guard = 0; guard < 8; guard++) {
+        const slot = adrenalineViolations(m, m.bar, pinned)[0];
+        if (slot == null) break;
+        const old = m.bar[slot], rest = m.bar.filter((_, j) => j !== slot);
+        const cands = P.filter(c => c && c !== old && !!c.e === !!old.e && !rest.some(x => x && x.n === c.n) && legalAdd(m, rest, c, allegiance))
+          .map(c => { const nb = m.bar.slice(); nb[slot] = c; return [nb, val(nb)]; }).sort((a, b) => b[1] - a[1]);
+        let done = false;
+        for (const [nb] of cands.slice(0, 12)) {
+          if ((m.role === 'healer' || m.role === 'protector') && !roleFloorOK(nb, m.role)) continue;
+          const keep = m.bar; m.bar = nb;
+          if (needsMet() < n0) { m.bar = keep; continue; }
+          done = true; changed = true; break;
+        }
+        if (!done) break;
+      }
+      if (changed) { try { finalize(m, allegiance, settings); } catch (e) { /* keep */ } }
+    });
+  }
+  // Rule 12, "prefer an energy attack or a stance for the rest": once a fighter's bar holds 3 adrenal skills, a 4th
+  // (slow ones most) is a weaker pick and an energy attack or a stance a better one. addScore and the GA's weighted
+  // picks both use this.
+  const energyAttackOrStance = s => !isAdrenal(s) && ((s.isAttack && (s.en || 0) > 0) || isStanceSkill(s));
+  const adrenalCount = bar => { let n = 0; for (const x of bar || []) if (x && (adrFlags(x) & 1)) n++; return n; };
+  function adrenalAddAdj(m, bar, s) {
+    if (adrenalCount(bar) < 3) return 0;
+    if (isAdrenal(s)) return adrenalPinned(m, s) ? 0 : -1 - ((s.ad || 0) >= 7 ? 0.5 : 0);
+    return m && m.role === 'physical' && energyAttackOrStance(s) ? 0.6 : 0;
+  }
+  function adrenalPickMul(m, adrN, s) {
+    if (adrN < 3 || !s) return 1;
+    if (isAdrenal(s)) return (s.ad || 0) >= 7 ? 0.4 : 0.6;
+    return m && m.role === 'physical' && energyAttackOrStance(s) ? 1.5 : 1;
+  }
   function legalAdd(m, bar, s, allegiance) {
     if (bar.includes(s)) return false;
     if (s.e && bar.some(x => x.e)) return false;
@@ -1289,11 +1638,12 @@
     if (chargesUpkeep(s) && netRegenPips(m, bar.concat([s])) < 0) return false; // v31: never below 0 pips
     const attrs = new Set(bar.map(x => x.realAttr).filter(a => a && !gripLine(m, a))); if (s.realAttr && !gripLine(m, s.realAttr)) attrs.add(s.realAttr);
     if (attrs.size > 4) return false;
-    if (isChainy(s) && chainInfo(bar.concat([s]), true).depth >= 3) return false;
+    if (isChainy(s) && chainInfo(bar.concat([s]), true).depth >= (ideaPinsChainy(m) ? 5 : 3)) return false; // A14: an idea whose core is a chain may complete it
+    if (!adrenalineAddOK(m, bar, s)) return false; // A9: adrenaline cap, "lose all adrenaline", nothing to charge it
     // v420.69.34: do not open a new attribute line just for a weakly-scaling utility
     // (prefer no-attribute Resurrect over Flesh of My Flesh). A weak res may still
     // open a line if this member has no no-attribute / already-funded res.
-    if (!(m && isLocked(m, s)) && s.realAttr && skillScaleKind(s) !== 'strong') {
+    if (!(m && isLocked(m, s)) && !(m && m._ideaLine && (m.mustSkills || []).includes(s.n)) && s.realAttr && skillScaleKind(s) !== 'strong') { // A7: an idea's own add-on (Power Drain) may open its line
       const hasLine = (bar || []).some(x => x && x.realAttr === s.realAttr);
       if (!hasLine && !(isRes(s) && !cheaperResExists(m, bar))) return false;
     }
@@ -1346,6 +1696,7 @@
     if (s.e) v += 0.8;
     if (s.v) v += 1.2; // PvE-only skills are usually stronger than same-slot profession skills
     if (s.ad && !['physical'].includes(m.role)) v -= 1;
+    v += adrenalAddAdj(m, bar, s); // A9
     if (s.isAttack && m.role !== 'physical') v -= 0.8;
     if (s.f.has('self_condition')) v -= 0.3;
     if (s.t === 'Stance') {
@@ -1447,8 +1798,60 @@
     return bar.some(s => s !== out && s.anchor) || !bar.some(s => s !== out && needsPet(s));
   }
   function isBuildLocked(m) { return !!(m && m.buildLocked); }
+  // A14: on an idea bar the idea's core and the chosen secondary's add-ons (mustSkills, mustElite) are pinned like
+  // locks for as long as the bar carries the idea (ideaCheck clears _idea when it drops one). Before this, only user
+  // locks (_locks) counted as locked, so mutation, crossover and the repair passes could swap core skills out and the
+  // GA only paid a small penalty for it.
+  function isIdeaPin(m, s) { return !!(m && m._idea && s && (s.n === m.mustElite || (m.mustSkills && m.mustSkills.includes(s.n)))); }
+  function ideaPinNames(m) { return (m && m._idea) ? [...new Set([m.mustElite].concat(m.mustSkills || []).filter(Boolean))] : []; }
+  // An idea whose core has a skill that must follow another (an off-hand after a lead, a payoff on a knocked-down foe)
+  // needs the rest of its chain: legalAdd's chain-depth limit (2 steps) is raised for it, or the search could never add
+  // the lead attack that starts a core chain of 3 or 4 (ass-12-013: lead, Entangling Asp, Falling Spider, Horns of the Ox).
+  const PIN_CHAINY = new Map();
+  function ideaPinsChainy(m) {
+    if (!m || !m._idea || !m.mustSkills || !m.mustSkills.length) return false;
+    const key = m.mustSkills.join('|');
+    let v = PIN_CHAINY.get(key);
+    if (v === undefined) { v = m.mustSkills.some(n => { const k = DB && DB.all.find(q => q.n === n); return !!(k && k.hard && k.hard.length); }); if (PIN_CHAINY.size > 5000) PIN_CHAINY.clear(); PIN_CHAINY.set(key, v); }
+    return v;
+  }
+  // Names a pass must not swap out: user locks plus the idea's pins.
+  function lockNameSet(m) { return new Set(((m && m._locks) || []).map(s => s && s.n).filter(Boolean).concat(ideaPinNames(m))); }
+  // Put back any pinned idea skill the bar lost: the idea's elite takes the bar's other elite's slot; another skill
+  // takes an empty slot, else the weakest slot that is neither locked nor pinned (one on a line the pins don't use first).
+  function restoreIdeaPins(m, bar, plan, allegiance) {
+    const pins = ideaPinNames(m);
+    if (!pins.length || !bar) return bar;
+    const missing = pins.filter(n => !bar.some(s => s && s.n === n));
+    if (!missing.length) return bar;
+    const out = bar.slice(); while (out.length < 8) out.push(null);
+    const lockN = new Set(((plan && plan.placed) || []).map(p => p.s.n).concat(((m && m._locks) || []).map(s => s && s.n)));
+    const pinSk = pins.map(n => out.find(s => s && s.n === n) || findNamedSkill(n, m, allegiance)).filter(Boolean);
+    const pinLines = new Set(pinSk.map(s => s.realAttr).filter(Boolean));
+    const open = j => !out[j] || (!lockN.has(out[j].n) && !isIdeaPin(m, out[j]));
+    for (const n of missing) {
+      const s = pinSk.find(k => k.n === n);
+      if (!s) continue;
+      let at = s.e ? out.findIndex((x, j) => x && x.e && open(j)) : -1;
+      if (at < 0) at = out.findIndex(x => !x);
+      if (at < 0) {
+        let bv = Infinity;
+        for (let j = 0; j < out.length; j++) {
+          const x = out[j];
+          if (!x || x.e || !open(j)) continue;
+          const v = (x.pow || 0) + (x.realAttr && pinLines.has(x.realAttr) ? 1 : 0);
+          if (v < bv) { bv = v; at = j; }
+        }
+      }
+      if (at < 0) continue;
+      if (s.e) for (let j = 0; j < out.length; j++) if (j !== at && out[j] && out[j].e && open(j)) out[j] = null;
+      out[at] = s;
+    }
+    return out;
+  }
   function isLocked(m, s) {
     if (!s) return false;
+    if (isIdeaPin(m, s)) return true;
     const locks = m && (m._locks || []);
     if (!locks.length) return false;
     return locks.some(l => l === s || l.n === s.n || (l.skill && l.skill.n === s.n));
@@ -1796,7 +2199,7 @@
     }
     let out = enforcePet(m, enforcePref(m, repairDead(m, bar, P, ts, size, allegiance), P, ts, size, allegiance), P, ts, size, allegiance);
     out = enforceStances(m, out, P, ts, size, allegiance);
-    if (chainInfo(out, !!ts.pr.get('hexed')).dead.length) out = repairDead(m, out, P, ts, size, allegiance);
+    if (deadNames(m, out, !!ts.pr.get('hexed')).length) out = repairDead(m, out, P, ts, size, allegiance);
     if (wantsStance(m) && !out.some(isStanceSkill)) out = enforceStances(m, out, P, ts, size, allegiance);
     out = applyQualityPasses(m, out, P, ts, size, allegiance);
     return reseatLocks(m, out);
@@ -1804,7 +2207,7 @@
   function repairDead(m, bar, P, ts, size, allegiance) {
     const hx = !!ts.pr.get('hexed');
     for (let it = 0; it < 6; it++) {
-      const ci = chainInfo(bar, hx); if (!ci.dead.length) break;
+      const ci = { dead: deadNames(m, bar, hx) }; if (!ci.dead.length) break; // v420.69.43: incl. skills with no attacks of their kind
       // replace a dead skill (or, failing that, another non-elite slot, e.g. with the missing lead/off-hand attack)
       // with the best legal skill that leaves fewer dead skills
       const slots = bar.map((s, i) => i).filter(i => !bar[i].e).sort((a, b) => ci.dead.includes(bar[b].n) - ci.dead.includes(bar[a].n));
@@ -1812,7 +2215,7 @@
       for (const i of slots) {
         const rest = bar.filter((_, j) => j !== i), first = ci.dead.includes(bar[i].n);
         const c = P.filter(s => !s.e && legalAdd(m, rest, s, allegiance) && (first ? !s.hard.length : true) && swapOK(m, bar, bar[i], s)).map(s => ({ s, v: addScore(m, rest, s, ts, size) })).sort((a, b) => b.v - a.v).slice(0, first ? 40 : 15);
-        for (const { s } of c) { const nb = rest.slice(); nb.splice(i, 0, s); if (chainInfo(nb, hx).dead.length < ci.dead.length) { bar = nb; fixed = true; break; } }
+        for (const { s } of c) { const nb = rest.slice(); nb.splice(i, 0, s); if (deadNames(m, nb, hx).length < ci.dead.length) { bar = nb; fixed = true; break; } }
         if (fixed) break;
       }
       if (!fixed) break;
@@ -1893,7 +2296,7 @@
   function applyMemberScore(m, members, i, ts) {
     const all = members || [m];
     const ev = scoreMember(m, m.bar, ts || teamState(all, members ? i : 0), all.length);
-    m.rawScore = ev.score; m.score = mapBarScore(ev.score); m.issues = ev.issues;
+    m.rawScore = ev.score; m.score = mapBarScore(ev.score); m.issues = ev.issues; m.penalties = (ev.penalties || []).map(p => ({ key: p.key, pts: p.pts, text: p.text })); // named checklist costs (rulePenalties)
     if (m.roleAsked) m.issues = m.issues.concat(['Role asked: ' + (ROLE_LABEL[m.roleAsked] || m.roleAsked) + '; this bar plays ' + (ROLE_LABEL[m.rolePlays] || m.rolePlays) + ' (scored as ' + (ROLE_LABEL[m.rolePlays] || m.rolePlays) + ')']);
     return ev;
   }
@@ -2030,9 +2433,39 @@
   }
   // v420.69.42: the preferred line, but only when the bar has a skill in it (or it's the primary attribute).
   function effPref(m, bar) {
+    const il = ideaLineFor(m, bar); if (il) return il; // A7: an idea bar's own line
     const p = m && m.preferredMainAttr; if (!p) return null;
     if (p === PRIMARY[m.primary] || (bar || []).some(s => s && s.realAttr === p)) return p;
     return null;
+  }
+  // A6/A7 build ideas: a bar built from an idea keeps the idea's line (m._ideaLine, set from the slot) in charge. The GA
+  // never re-rolls it and the end-of-run cleanup of search prefs can't clear it. It counts when the bar uses it (a skill
+  // in it, or the weapon the bar wields) or it's the primary attribute.
+  function ideaLineFor(m, bar) {
+    const L = m && m._ideaLine;
+    if (!L || !allowedAttrs(m).has(L)) return null;
+    if (L === PRIMARY[m.primary] || (bar || []).some(s => s && s.realAttr === L)) return L;
+    return WEAPON_ATTR[L] && barUsedAttrs(m, bar).has(L) ? L : null;
+  }
+  // Rule 9 shape of an idea bar's lines. Lines that need points: every non-grip skill line plus the weapon line. A line
+  // with a single non-elite skill (not the idea line, the weapon or the primary attribute) is a utility line.
+  function ideaLineShape(m, bar) {
+    const allowed = allowedAttrs(m), n = new Map();
+    for (const s of (bar || [])) if (s && s.realAttr && allowed.has(s.realAttr)) n.set(s.realAttr, (n.get(s.realAttr) || 0) + 1);
+    const cls = chooseWeapon(m, bar), wa = cls && ATTR_OF_WEAPON[cls];
+    const lines = new Set(n.keys()); if (wa && allowed.has(wa)) lines.add(wa);
+    const il = ideaLineFor(m, bar); if (il) lines.add(il);
+    const single = [...n.keys()].filter(a => n.get(a) === 1 && a !== il && a !== wa && a !== PRIMARY[m.primary] && !(bar || []).some(s => s && s.e && s.realAttr === a));
+    return { lines, single, il };
+  }
+  // A6: a skill in the secondary's primary attribute runs at the grip's rank 5 only. It still works at 5 when its job
+  // doesn't hinge on rank (an interrupt, knockdown, block, energy-cost cut, cleanse...) or the job needs no setup.
+  // Weak at 5: rank-scaled amounts that also need a setup (Spirit's Gift, Boon of Creation heal per creature made).
+  const RANK_FREE_FN = new Set(['interrupt', 'knockdown', 'block', 'shutdown_skill', 'anti_cast', 'anti_attack', 'e_cost_cut', 'cast_speed', 'recharge_cut', 'ias', 'speed', 'speed_party', 'res', 'shadow_step', 'cc_immune', 'spell_immune', 'unblockable', 'hex_remove_ally', 'hex_remove_party', 'hex_remove_self', 'cond_remove_ally', 'cond_remove_self', 'cond_transfer', 'crit_boost', 'attr_boost', 'cond_blind', 'cond_dazed', 'cond_crippled', 'cond_weakness', 'cond_deep_wound', 'cond_cracked_armor', 'cond_bleeding', 'cond_poison', 'cond_burning', 'cond_disease']);
+  function gripRankPoor(m, s) {
+    if (!m || !m.secMod || !s || s.realAttr !== m.secMod || !s.tg) return false;
+    if (skillScaleKind(s) !== 'strong' || !s.tg.cost.includes('weak_alone')) return false;
+    return !s.tg.fn.some(f => RANK_FREE_FN.has(f));
   }
   // Floors that later passes must not steal below: preferred 12, weapon 9, elite 9, scaling lines 8, strong hard-res 8.
   function attrProtectFloors(m, bar) {
@@ -2097,7 +2530,7 @@
   let SR_MEMO = null, SP_MEMO = null; // per-Generate caches: repeat counts and setup -> payoff pair counts by bar
   function memoReset(on) { EVAL_MEMO = on ? new Map() : null; ATTR_MEMO = on ? new Map() : null; SR_MEMO = on ? new Map() : null; SP_MEMO = on ? new Map() : null; }
   // Fields that never change a bar's attributes or score (generation-only hints and outputs).
-  const MEMO_SKIP = new Set(['bar', 'attrs', 'issues', 'score', 'rawScore', 'codeSkills', 'code', 'rolePlays', 'roleAsked', '_needBias', '_resNeed', '_theme', '_frozen']);
+  const MEMO_SKIP = new Set(['bar', 'attrs', 'issues', 'penalties', 'score', 'rawScore', 'codeSkills', 'code', 'rolePlays', 'roleAsked', '_needBias', '_resNeed', '_theme', '_frozen']);
   let KEY_CACHE = null; // set only inside fitnessTeam, where members don't change while they're scored
   function memberKey(m) {
     if (!m) return '';
@@ -2138,10 +2571,20 @@
     const seen = new Set();
     for (const s of (bar || [])) if (s && s.realAttr && allowed.has(s.realAttr)) seen.add(s.realAttr);
     if (weapon) seen.add(weapon);
-    if (pa && allowed.has(pa) && primaryInherentTarget(m, bar) > 0) seen.add(pa);
+    // A7: on an idea bar the idea's line leads, and at most 3 lines get points (the grip line costs none): the primary
+    // attribute's inherent bonus alone doesn't open a 4th line.
+    const idea = !!(m && m._ideaLine), il = idea ? ideaLineFor(m, bar) : null;
+    if (il) seen.add(il);
+    const paOnlyInherent = pa && !seen.has(pa);
+    let pBase = (pa && allowed.has(pa)) ? primaryInherentTarget(m, bar) : 0;
+    if (idea && paOnlyInherent && pBase > 0 && seen.size >= 3 && !(m.minAttrs && m.minAttrs[pa])) pBase = 0;
+    if (pa && allowed.has(pa) && pBase > 0) seen.add(pa);
     // v420.69.42: a preferred line only counts when the bar uses it (or it's the primary attribute). A stale
     // preference put 12 points into a line with no skills (Fire Magic on an E/R bow bar, Inspiration on a Me/N).
-    const pref = (m.preferredMainAttr && allowed.has(m.preferredMainAttr) && (seen.has(m.preferredMainAttr) || m.preferredMainAttr === pa)) ? m.preferredMainAttr : null;
+    // v420.69.43: a preferred weapon line no skill uses (plain attacks) gets its 9, not the leftovers (see bareWeapon).
+    // An idea's own line still leads (A7), even when it's that weapon line.
+    const bareW = weapon && !(bar || []).some(s => s && (s.realAttr === weapon || skillWeaponClass(s) === cls)) ? weapon : null;
+    const pref = il || ((m.preferredMainAttr && allowed.has(m.preferredMainAttr) && m.preferredMainAttr !== bareW && (seen.has(m.preferredMainAttr) || m.preferredMainAttr === pa)) ? m.preferredMainAttr : null);
 
     const floors = attrProtectFloors(m, bar);
     const caps = {};
@@ -2153,6 +2596,16 @@
     });
     if (pref) delete caps[pref];
     if (weapon) delete caps[weapon];
+    if (idea) {
+      // A7: no other line reaches the idea line's 12, and a line used by one utility skill stops at 8.
+      const shape = ideaLineShape(m, bar);
+      for (const a of seen) {
+        if (a === il) continue;
+        let c = il ? 11 : 12;
+        if (shape.single.includes(a)) c = Math.min(c, 8);
+        if (c < 12) caps[a] = Math.min(caps[a] != null ? caps[a] : 12, c);
+      }
+    }
 
     const rankOf = (attrs, a) => { const e = attrs.find(x => x[0] === a); return e ? e[1] : 0; };
     const setRank = (attrs, a, r) => {
@@ -2186,14 +2639,17 @@
     for (const a of order) attrs = raiseTo(attrs, a, floors[a]);
 
     // Primary inherent baseline from leftovers — never steals from preferred / scaling floors.
-    const pTarget = (pa && allowed.has(pa)) ? primaryInherentTarget(m, bar) : 0;
+    const pTarget = pBase;
     if (pTarget > 0) attrs = raiseTo(attrs, pa, pTarget);
 
     // Leftovers: preferred, weapon, other scaling lines, then primary. Not weak-only lines.
     const leftover = [];
     const addL = a => { if (a && allowed.has(a) && !leftover.includes(a)) leftover.push(a); };
-    addL(pref); addL(weapon);
-    for (const a of seen) if (lineScaleKind(bar, a) === 'strong' || a === pref || a === weapon) addL(a);
+    // v420.69.43: a weapon no skill uses (plain attacks) has its 9; it takes leftovers only after the skill lines.
+    const bareWeapon = bareW;
+    addL(pref); if (!bareWeapon) addL(weapon);
+    for (const a of seen) if (a !== bareWeapon && (lineScaleKind(bar, a) === 'strong' || a === pref || a === weapon)) addL(a);
+    addL(bareWeapon);
     if (pTarget > 0) addL(pa);
     for (let n = 0; n < 40; n++) {
       let stepped = false;
@@ -3363,7 +3819,7 @@
       if (isBuildLocked(m)) return;
       const ts = teamState(members, i), P = pool(m).filter(s => !s.k || allegiance !== undefined);
       if (m.preferredMainAttr && !prefOK(m, m.bar)) m.bar = enforcePref(m, m.bar, P, ts, members.length, allegiance);
-      if (chainInfo(m.bar, !!ts.pr.get('hexed')).dead.length) m.bar = repairDead(m, m.bar, P, ts, members.length, allegiance);
+      if (deadNames(m, m.bar, !!ts.pr.get('hexed')).length) m.bar = repairDead(m, m.bar, P, ts, members.length, allegiance);
       if (m.pets) m.bar = enforcePet(m, m.bar, P, ts, members.length, allegiance);
       m.bar = enforceStances(m, m.bar, P, ts, members.length, allegiance);
       m.bar = applyQualityPasses(m, m.bar, P, ts, members.length, allegiance);
@@ -5862,7 +6318,8 @@
   function pickLegalWeighted(P, m, rest, allegiance, R, eliteMode) {
     if (!P || !P.length) return null;
     const ok = s => s && (eliteMode === 'any' || (eliteMode === 'elite' ? s.e : !s.e)) && legalAdd(m, rest, s, allegiance);
-    const wt = s => skillWeight(s, m);
+    const adrN = adrenalCount(rest);
+    const wt = s => skillWeight(s, m) * adrenalPickMul(m, adrN, s); // A9
     const hit = [];
     const n = P.length;
     for (let t = 0; t < 20 && hit.length < 8; t++) {
@@ -5925,7 +6382,7 @@
       if (s.e && m._userPref) w += 3;
     }
     if (m && m._weaponLine && skillMatchesWeapon(s, m._weaponLine)) w += 2.5;
-    if (m && m.secMod && usesGrip(m, s)) w += (s.realAttr === m.secMod ? 1.2 : 0.8); // v420.69.42: make use of the free +5 from the grip
+    if (m && m.secMod && usesGrip(m, s) && !(m._ideaLine && gripRankPoor(m, s))) w += (s.realAttr === m.secMod ? 1.2 : 0.8); // v420.69.42: make use of the free +5 from the grip (A6: not for idea-bar skills weak at rank 5)
     if (m && s.realAttr && skillScaleKind(s) !== 'strong') {
       const bar = m.bar || [];
       if (!bar.some(x => x && x.realAttr === s.realAttr)) w = Math.max(0.15, w * 0.25);
@@ -6108,6 +6565,40 @@
       && m._heroAI && !m.leader && m.primary === 'Assassin') pen += 10;
     return pen;
   }
+  // A6/A7 (checklist rules 8 to 10): search cost for an idea bar that breaks the idea's shape: more than 3 lines that
+  // need points (the grip line needs none), the idea's line unused, a line held by one utility skill, the secondary
+  // taking over, and grip-line skills that are weak at the grip's rank 5. The secondary brings at most 3 of the 8
+  // skills, or one more than the idea's own secondary core and add-ons (an idea built on the secondary's attacks: 4, or
+  // two more than its own). The idea's own must-have skills never count against it.
+  const IDEA_LINES_PEN = 12, IDEA_NOLINE_PEN = 6, IDEA_SINGLE_PEN = 2, IDEA_SEC_PEN = 8, IDEA_GRIP_PEN = 6;
+  let SKILL_OF_NAME = null, SKILL_OF_DB = null;
+  function skillOfName(n) {
+    if (!SKILL_OF_NAME || SKILL_OF_DB !== DB) { SKILL_OF_DB = DB; SKILL_OF_NAME = new Map(); for (const k of ((DB && DB.all) || [])) if (!SKILL_OF_NAME.has(k.n)) SKILL_OF_NAME.set(k.n, k); }
+    return SKILL_OF_NAME.get(n) || null;
+  }
+  function ideaSecCap(m) {
+    let n = 0, atk = false;
+    for (const nm of new Set(m.mustSkills || [])) { const k = skillOfName(nm); if (k && k.p === m.secondary) { n++; if (k.isAttack) atk = true; } }
+    return atk ? Math.max(4, n + 2) : Math.max(3, n + 1); // an idea that fights with the secondary's attacks may bring more of them
+  }
+  function ideaShapePenalty(m) {
+    if (!m || !m._ideaLine || m._frozen || !(m.bar || []).length) return 0;
+    const must = new Set(m.mustSkills || []);
+    // judged with the idea's must-have skills in place, so dropping one of them never looks like a fix
+    const bar = m.bar.filter(Boolean), names = new Set(bar.map(s => s.n)), full = bar.slice();
+    for (const nm of must) if (!names.has(nm)) { const k = skillOfName(nm); if (k) full.push(k); }
+    const sh = ideaLineShape(m, full);
+    let pen = 0;
+    if (sh.lines.size > 3) pen += IDEA_LINES_PEN * (sh.lines.size - 3);
+    if (!sh.il) pen += IDEA_NOLINE_PEN;
+    pen += IDEA_SINGLE_PEN * sh.single.filter(a => !full.some(s => s.realAttr === a && must.has(s.n))).length;
+    if (m.secondary && m.secondary !== 'None') {
+      const secN = full.filter(s => s.p === m.secondary).length, cap = ideaSecCap(m);
+      if (secN > cap) pen += IDEA_SEC_PEN * (secN - cap);
+    }
+    pen += IDEA_GRIP_PEN * bar.filter(s => !must.has(s.n) && gripRankPoor(m, s)).length;
+    return pen;
+  }
   // NB-11 fix 4: armor-aware melee penalty (3+ melee attacks on a 60-armor primary; lighter on a Ranger).
   function armorMeleePenalty(m) {
     if (!m || m._frozen || isBuildLocked(m) || (m._pool && m._pool !== 'random') || (m.forcedBar && m.forcedBar.length) || userAsksMelee(m)) return 0;
@@ -6139,6 +6630,7 @@
     // [req 2] identity / need skills go in BEFORE the random elite, so an elite must-skill (Signet of Spirits on a
     // spirits need) is built into the GA bar instead of being planted over a finished bar after the GA.
     for (const name of (m && m.mustSkills) || []) placeNamedSkill(m, bar, name, allegiance, P, !bar.some(s => s && s.e));
+    if (m && m._idea && m._ideaFill && m._ideaFill.length && R() < IDEA_FILL_SEED) for (let k = 0; k < m._ideaFill.length; k++) fillTry(m, bar, R, allegiance, null, true); // A13
     if (!bar.some(s => s && s.e)) {
       const s = pickLegalWeighted(P, m, bar.filter(Boolean), allegiance, R, 'elite');
       const slot = bar.findIndex(x => !x);
@@ -6149,12 +6641,12 @@
       const rest = bar.filter(Boolean);
       bar[i] = pickLegalWeighted(P, m, rest, allegiance, R, 'nonelite') || P.find(s => !s.e && !rest.some(x => x && x.n === s.n)) || rest[0] || null;
     }
-    return reseatLockPlan(bar, plan);
+    return reseatLockPlan(restoreIdeaPins(m, bar, plan, allegiance), plan); // A14: every first-generation bar carries the idea's pins
   }
   function legalizeBar(m, bar, plan, allegiance, R, getPool) {
     R = R || Math.random;
     let next = reseatLockPlan((bar || []).slice(), plan);
-    const seen = new Set(), lockNames = new Set(((plan && plan.placed) || []).map(p => p.s.n));
+    const seen = new Set(), lockNames = new Set(((plan && plan.placed) || []).map(p => p.s.n).concat(ideaPinNames(m))); // A14: idea pins are kept like locks
     const allowed = new Set([m.primary, m.secondary, 'Common']);
     for (let i = 0; i < next.length; i++) {
       const s = next[i];
@@ -6178,6 +6670,10 @@
         if (!lockNames.has(x.s.n)) next[x.i] = null;
       }
     }
+    // A9: a crossover or mutation can splice in a 5th adrenal skill, a "lose all adrenaline" skill beside other adrenal
+    // skills, or drop a caster's only attack; those free slots are refilled below with skills legalAdd allows.
+    for (const i of adrenalineViolations(m, next, lockNames)) next[i] = null;
+    next = restoreIdeaPins(m, next, plan, allegiance); // A14: crossover, mutation and repairs never lose the idea's pins
     if (next.length >= 8 && next.every(Boolean) && next.filter(s => s.e).length <= 1 && next.filter(s => s && s.v).length <= MAX_PVE) {
       return next;
     }
@@ -6229,7 +6725,7 @@
   const SYN_BONUS = 0.25; // search-only reward (1-10 bar points) per working setup -> payoff pair on the bar (up to 3)
   // search-only adjustment on the raw scale: skills nothing sets up cost, working setup -> payoff pairs earn
   const GRIP_BONUS = 0.15; // search-only reward per skill that uses the grip's free +5 (up to 3)
-  function gripN(m, bar) { return m && m.secMod ? Math.min(3, (bar || []).filter(s => usesGrip(m, s)).length) : 0; }
+  function gripN(m, bar) { return m && m.secMod ? Math.min(3, (bar || []).filter(s => usesGrip(m, s) && !(m._ideaLine && gripRankPoor(m, s))).length) : 0; }
   function pairCount(bar) {
     if (!SP_MEMO) return Math.min(3, setupPayoffs(bar, 3).length);
     const k = barKey(bar); let v = SP_MEMO.get(k);
@@ -6258,6 +6754,7 @@
       const want = m.requestedRole;
       if (want && ROLE_FLOOR[want] && !roleFloorOK(m.bar, want)) pen += 16;
       if (m.mustElite && !(m.bar || []).some(s => s && s.n === m.mustElite)) pen += 18;
+      if (m._idea && m._ideaFill && !m._frozen) pen += IDEA_FILL_PEN * ideaFillShort(m, m.bar || []).length; // A13: search-only
       if (m.mustSkills && m.mustSkills.length) {
         const missing = m.mustSkills.filter(n => !(m.bar || []).some(s => s && s.n === n)).length;
         pen += 6 * missing;
@@ -6289,6 +6786,7 @@
       if (m._favorAoe) sum += 0.5 * (m.bar || []).filter(s => s && s.f && isAoeDamage(s)).length;
       pen += primaryFirstPenalty(m); // NB-11 fix 1
       pen += armorMeleePenalty(m);   // NB-11 fix 4
+      pen += ideaShapePenalty(m);    // A6/A7
       {
         const snap = (m.attrs && m.attrs.length) ? m : Object.assign({}, m, { attrs: typeof solveAttributes === 'function' ? solveAttributes(m, m.bar || []) : [], bar: m.bar || [] });
         const uf = unfundedProfessionSkills(snap).length;
@@ -6329,6 +6827,7 @@
       const back = m.role === 'healer' || m.role === 'protector' || m.role === 'support';
       if (r && r.rating === 'sustainable') sum += back ? 4 : 2.5;
       else if (r && r.rating === 'burst') pen += back ? 7 : 4;
+      else if (r) sum += energyTightCredit(r, back); // A8: Tight earns part of the bonus (was 0)
     });
     pen += partyShapePenalty(members, settings);
     return sum + cov - pen;
@@ -6392,7 +6891,7 @@
     let dirty = false;
     for (let i = 0; i < out.bar.length; i++) {
       const s = out.bar[i];
-      if (s && lockNames.has(s.n)) continue;
+      if (s && (lockNames.has(s.n) || isIdeaPin(out, s))) continue; // A14: idea pins never mutate away
       if (R() > GA.mutateSkill) continue;
       const rest = out.bar.filter((_, j) => j !== i);
       const pick = pickLegalWeighted(P, out, rest, allegiance, R, s && s.e ? 'elite' : 'nonelite');
@@ -6408,12 +6907,16 @@
         dirty = true;
       }
     }
-    if (R() < 0.12 && !out._userPref && out.requestedRole !== 'minion' && out.identity !== 'minion' && out.identity !== 'discord_mm' && out.identity !== 'panic_mesmer') {
+    // An idea bar keeps the idea's line as its main line (checklist rule 9, A7; rulePenalties scores it against that line).
+    if (R() < 0.12 && !out._userPref && !out._ideaLine && !out._idea && out.requestedRole !== 'minion' && out.identity !== 'minion' && out.identity !== 'discord_mm' && out.identity !== 'panic_mesmer') {
       // NB-11 fix 1: a search-picked main attribute comes from the primary's own lines only (never a secondary line).
       const priAttrs = new Set(C.PROF_ATTRS[out.primary] || []);
-      const used = [...(barUsedAttrs(out, out.bar) || [])].filter(a => priAttrs.has(a));
+      const bare = bareWeaponAttr(out, out.bar); // v420.69.43: not a weapon no skill uses (it only needs its 9)
+      const used = [...(barUsedAttrs(out, out.bar) || [])].filter(a => priAttrs.has(a) && a !== bare);
       if (used.length) { out.preferredMainAttr = used[Math.floor(R() * used.length)]; out._gaPref = true; }
     }
+    // A13: now and then, a free slot goes to a skill for an idea fill hint the bar misses
+    if (out._idea && out._ideaFill && out._ideaFill.length && R() < IDEA_FILL_MUT && fillTry(out, out.bar, R, allegiance, lockNames, false)) dirty = true;
     if (dirty) out.bar = legalizeBar(out, out.bar, plan, allegiance, R, getPool);
     if (dirty || !out.role) out.role = barRole(out.bar);
     return out;
@@ -6450,8 +6953,10 @@
     const coMiss = coUnmetSkills(bar, ts); const coMissN = new Set(coMiss.map(x => x[0].n));
     let hog = null;
     { const er = energyRating(m, bar, size); if (er && er.rating === 'burst') { const ne = bar.filter(x => x && !x.e && (x.en || 0) > 0); if (ne.length) hog = ne.reduce((a, b) => ((b.load || 0) > (a.load || 0) ? b : a)); } }
+    const rp = rpRepairHints(m, bar, ts); // review checklist: skills to swap out, triggers a payoff is short of
     const bad = i => { const s = bar[i]; let b = 0;
       if (lineN.size > 3 && s.realAttr && lineN.get(s.realAttr) === 1) b += 3;
+      if (rp.blame.has(s.n)) b += 2.5;
       if (miss.has(s.n) || coMissN.has(s.n)) b += 2;
       if (s.pow < 1.5) b += 2; else if (s.pow < 2.5) b += 0.5;
       if (hog && s === hog) b += 1.5;
@@ -6471,7 +6976,7 @@
     const missNeeds = [];
     for (const s of bar) if (s.tg && miss.has(s.n)) for (const n of s.tg.needs) if (!TAG_FIGHT.has(n) && !tagNeedMet(n, s, bar, tagGivesOf(bar, s), ts)) missNeeds.push(n);
     const coNeeds = coMiss.map(x => x[1]);
-    if (missNeeds.length || coNeeds.length) modes.push('setup', 'setup', 'payoff');
+    if (missNeeds.length || coNeeds.length || rp.want) modes.push('setup', 'setup', 'payoff');
     if (tsy.syn === 0) modes.push('synergy');
     if (hog) modes.push('energy');
     // v420.69.42 build ideas: an idea bar also tries to fill a slot with what the idea says the rest of the bar should
@@ -6538,7 +7043,7 @@
       const rest = bar.filter((_, j) => j !== slot);
       const restG = tagGivesOf(rest);
       if (mode === 'stance') want = s => isStanceSkill(s);
-      else if (mode === 'setup') want = s => (missNeeds.length && missNeeds.some(n => tagGives(s).has(n))) || (coNeeds.length && coNeeds.some(st => st === 'any_condition' ? COMBO_COND_STATES.some(c => s.pr.includes(c)) || s.f.has('condition_apply') : s.pr.includes(st)));
+      else if (mode === 'setup') want = s => (missNeeds.length && missNeeds.some(n => tagGives(s).has(n))) || (coNeeds.length && coNeeds.some(st => st === 'any_condition' ? COMBO_COND_STATES.some(c => s.pr.includes(c)) || s.f.has('condition_apply') : s.pr.includes(st))) || !!(rp.want && rp.want(s));
       else if (mode === 'synergy') want = s => !!(s.tg && s.tg.needs.some(n => !TAG_FIGHT.has(n) && restG.has(n))) || rest.some(x => x.tg && x.tg.needs.some(n => !TAG_FIGHT.has(n) && tagGives(s).has(n)));
       else if (mode === 'energy') want = s => (s.en || 0) < (old.en || 0) || !!(s.tg && (s.tg.fn.includes('e_gain_self') || s.tg.fn.includes('e_cost_cut')));
       else if (mode === 'idea') want = mmShort ? (s => isMinionMaking(s) && /^Animate /i.test(s.n)) : (s => !!(s.tg && s.tg.fn.some(f => ideaFill.includes(f))));
@@ -6576,7 +7081,7 @@
       if (R() < 0.45 && other.primary === child[i].primary && other.secondary === child[i].secondary) {
         child[i].bar = other.bar.slice();
         // NB-11 fix 1: carry the search flag with the preference so the end-of-run cleanup sees it; a user pick stays.
-        if (!child[i]._userPref) { child[i].preferredMainAttr = other.preferredMainAttr; if (other._gaPref) child[i]._gaPref = true; else delete child[i]._gaPref; }
+        if (!child[i]._userPref && !child[i]._ideaLine) { child[i].preferredMainAttr = other.preferredMainAttr; if (other._gaPref) child[i]._gaPref = true; else delete child[i]._gaPref; }
         changed = true;
       } else if (child[i].bar.length === 8 && other.bar.length === 8) {
         const start = Math.floor(R() * 6), len = 2 + Math.floor(R() * 3);
@@ -6584,7 +7089,7 @@
         const names = new Set(ba.map((s, j) => (j >= start && j < start + len) ? null : s && s.n).filter(Boolean));
         for (let k = start; k < Math.min(8, start + len); k++) {
           const s = other.bar[k];
-          if (s && !names.has(s.n) && (s.p === 'Common' || s.p === child[i].primary || s.p === child[i].secondary)) {
+          if (s && !names.has(s.n) && (s.p === 'Common' || s.p === child[i].primary || s.p === child[i].secondary) && !isIdeaPin(child[i], ba[k])) { // A14: a pin keeps its slot
             ba[k] = s; names.add(s.n); changed = true;
           }
         }
@@ -6606,7 +7111,7 @@
         const m = members[i];
         const P = (getPool || getDefaultPool)(m, allegiance).filter(s => isHardRes(s) && !s.e && (!s.v || pveAllowed(m)));
         if (!P.length) continue;
-        const lock = new Set((m._locks || []).map(s => s.n));
+        const lock = lockNameSet(m);
         const slot = m.bar.map((s, j) => j).reverse().find(j => m.bar[j] && !m.bar[j].e && !lock.has(m.bar[j].n) && !isHardRes(m.bar[j]));
         if (slot == null) continue;
         const rest = m.bar.filter((_, j) => j !== slot);
@@ -6631,7 +7136,7 @@
           const m = members[i];
           const P = (getPool || getDefaultPool)(m, allegiance).filter(s => !s.e && typeof isRealAllyHeal === 'function' && isRealAllyHeal(s) && (!s.v || pveAllowed(m)));
           if (!P.length) continue;
-          const lock = new Set((m._locks || []).map(s => s.n));
+          const lock = lockNameSet(m);
           let added = 0;
           for (let k = 0; k < 3 && !roleFloorOK(m.bar, 'healer'); k++) {
             const slot = (m.bar || []).findIndex(s => s && !s.e && !lock.has(s.n) && !isRealAllyHeal(s));
@@ -6680,7 +7185,8 @@
       _favorAoe: !!(settings.teamNeeds && settings.teamNeeds.favorAoe),
       _softBackline: specX._softBackline || null, // NB-11 fix 2
       _secFree: !!specX._secUnlocked, // NB-11 fix 11: Random secondary the need top-up may swap
-      _idea: specX._idea || null, _ideaFill: specX._ideaFill || null // v420.69.42 build-idea library
+      _idea: specX._idea || null, _ideaFill: specX._ideaFill || null, // v420.69.42 build-idea library
+      _ideaLine: (specX._idea && specX.preferred) || null // A6/A7: the idea's line stays in charge of this bar
     };
     ensureWeaponLine(m, null);
     return m;
@@ -6839,7 +7345,7 @@
   }
   function stripRoleSkills(m, role, allegiance, getPool) {
     const pred = role === 'healer' ? isRealAllyHeal : role === 'protector' ? isRealAllyProt : (s => roleSkillOK(role, s));
-    const lock = new Set((m._locks || []).map(s => s.n));
+    const lock = lockNameSet(m);
     const P = (getPool || getDefaultPool)(m, allegiance).filter(s => s && !s.e && !pred(s) && (!s.v || pveAllowed(m)));
     for (let k = 0; k < 6 && roleFloorOK(m.bar || [], role); k++) {
       const slot = (m.bar || []).map((s, j) => j).reverse().find(j => m.bar[j] && pred(m.bar[j]) && !lock.has(m.bar[j].n) && !m.bar[j].e);
@@ -6909,7 +7415,7 @@
         // Drop surplus accidental MMs by clearing the minion role so they are not labelled MM.
         if (x.m.role === 'minion' && x.m.requestedRole !== 'minion') x.m.role = barRole(x.m.bar || []) === 'minion' ? 'caster' : barRole(x.m.bar || []);
         // Replace minion-making skills so isMinionMaster is no longer true.
-        const lock = new Set((x.m._locks || []).map(s => s.n));
+        const lock = lockNameSet(x.m);
         (x.m.bar || []).forEach((s, j) => {
           if (!s || lock.has(s.n) || s.e) return;
           if (isMinionMaking(s) || isMinionUpkeep(s)) x.m.bar[j] = null;
@@ -7098,7 +7604,8 @@
     const rank = i => { const m = members[i], j = job(m), back = j === 'healer' || j === 'protector';
       return back ? (m.primary === 'Monk' ? (askedSeat(m) ? 0 : 1) : 2) : (m.mustElite === UA ? 0 : (!j && m.primary === 'Monk' ? 3 : 9)); };
     const chosen = idx.filter(i => rank(i) < 9).sort((a, b) => rank(a) - rank(b) || b - a).slice(0, want);
-    chosen.forEach(i => { const m = members[i]; m._forceUA = true; m.mustElite = UA; });
+    chosen.forEach(i => { const m = members[i]; m._forceUA = true; m.mustElite = UA;
+      if (m._idea) { m._idea = null; m._ideaFill = null; m.mustSkills = []; m.forcedBar = []; } }); // A14: a forced UA replaces the idea's elite, so that seat drops its idea (its pins would fight UA)
     const tn = (settings && settings.teamNeeds) || {};
     return chosen.length < want ? ['Force UA on Backline: only ' + chosen.length + ' of ' + want + ' backline heroes can carry Unyielding Aura (it needs a Monk Healer / Protector hero' + ((tn.healers | 0) > 0 && (tn.protectors | 0) > 0 ? '; your exact Healer and Protector counts leave no room for another backline hero' : '') + '; a hero with another locked elite is left alone).'] : [];
   }
@@ -7448,12 +7955,27 @@
         trackPass('topUpSkillNeeds2', () => topUpSkillNeeds(members, settings, allegiance, frozen, getPool, rerollOnly));
       }
     }
+    // A9: the need plants above place skills without legalAdd and can strand an adrenal skill (a Monk protector's
+    // only attack swapped out under "Watch Yourself!"). Swap any such free skill for the best legal one.
+    trackPass('adrenaline', () => repairAdrenalineBars(members, plans, allegiance, getPool, settings, frozen, rerollOnly));
     // v420.69.42: the passes above (need fills, Monk backline swaps, top-ups) can leave a bar weak after the polish.
     // Give any bar under 6 of 10 a few repairs; keep one only if it helps the bar, keeps a healer or protector in
     // its role, and doesn't lose a met team need.
     // v420.69.42 build ideas, safety net: an idea bar that lost part of its core is a normal bar (no idea label). One
     // that scores under 6.5 or breaks the rule check is dropped: its core stops being must-have, and generateParty
     // builds the party again with that slot left to the normal search.
+    trackPass('ideaFill', () => meetIdeaFill(members, plans, allegiance, frozen, rerollOnly, settings)); // A13
+    // A14: last word for idea pins before the idea check. Put back any core skill or add-on a pass above replaced
+    // (expected: none, since the GA and the passes keep them), so the idea is judged with its whole core.
+    trackPass('ideaPins', () => {
+      members.forEach((m, i) => {
+        if (!m || !m._idea || m._frozen || isBuildLocked(m) || (rerollOnly != null && i !== rerollOnly)) return;
+        const nb = restoreIdeaPins(m, m.bar || [], plans[i], allegiance);
+        if (nb === m.bar) return;
+        m.bar = legalizeBar(m, nb, plans[i], allegiance, R, getPool);
+        try { finalize(m, allegiance, settings); } catch (e) { /* keep the restored bar */ }
+      });
+    });
     const ideaRetry = [];
     trackPass('ideaCheck', () => {
       members.forEach((m, i) => {
@@ -7464,7 +7986,7 @@
         const lin = mapBarScoreLinear(evaluateBar(Object.assign({}, m, { attrs: [] }), m.bar, teamState(members, i), members.length).score);
         if (lin < IDEA_MIN || ruleErrN(m, m.bar, i) > 0) {
           if (!(opts._noIdea && opts._noIdea.has(i))) ideaRetry.push(i);
-          m._idea = null; m._ideaFill = null; m.mustSkills = []; m.mustElite = null; m.forcedBar = [];
+          m._idea = null; m._ideaFill = null; m._ideaLine = null; m.mustSkills = []; m.mustElite = null; m.forcedBar = [];
         }
       });
     });
@@ -8424,12 +8946,12 @@
       const extra = {};
       for (const [sec, list] of Object.entries(x.extra || {})) {
         const l = (Array.isArray(list) ? list : []).map(n => byName.get(n)).filter(k => ok(k) && !k.e && k.p === sec && !core.includes(k));
-        if (l.length && secs.includes(sec)) extra[sec] = l.slice(0, 2).map(k => ({ n: k.n, grip: k.realAttr === PRIMARY[sec] }));
+        if (l.length && secs.includes(sec)) extra[sec] = l.slice(0, 2).map(k => ({ n: k.n, grip: k.realAttr === PRIMARY[sec], pet: !!k.pet }));
       }
       const kinds = [...new Set(core.map(attackKind).filter(Boolean))];
       const I = { id: String(x.id), p: x.p, role: ROLES.includes(x.role) ? x.role : null, name: String(x.name || '').slice(0, 60), why: String(x.why || '').slice(0, 260), play: String(x.play || '').slice(0, 260),
         core: core.map(k => k.n), elite: core.find(k => k.e).n, lines: core.map(k => k.realAttr).filter(Boolean), X, any: !X && any, secs, line: x.line || null,
-        fill: (Array.isArray(x.fill) ? x.fill : []).slice(0, 4), extra, grip: core.some(k => k.p !== x.p && k.p !== 'Common' && k.realAttr === PRIMARY[k.p]), kind: kinds.length === 1 ? kinds[0] : null };
+        fill: (Array.isArray(x.fill) ? x.fill : []).slice(0, 4), extra, grip: core.some(k => k.p !== x.p && k.p !== 'Common' && k.realAttr === PRIMARY[k.p]), pet: core.some(k => k.pet), kind: kinds.length === 1 ? kinds[0] : null };
       if (!I.role) continue;
       byId.set(I.id, I); let a = byP.get(I.p); if (!a) byP.set(I.p, a = []); a.push(I);
     }
@@ -8444,6 +8966,112 @@
     return IDEAS.n;
   }
   const ideasLoaded = () => (IDEAS ? IDEAS.n : 0);
+  // A13: an idea's fill hints (function tags the rest of the bar should cover, e.g. e_gain_self for an energy skill)
+  // are met when a legal skill for the tag fits the bar's lines: it needs no attribute, or uses the grip's free line or
+  // a line the bar already uses (preferred), or opens a third line at most. Before, a hint only added a small draw
+  // weight, and the search draws 8 random skills at a time, so a rare tag (an energy skill) seldom came up at all.
+  // Now the search pays a cost for each hint it could meet and doesn't (fitness), seeds half of its first bars with
+  // them, mutates a free slot toward a missing one now and then, and a last pass after the search swaps one in when
+  // the bar loses little for it.
+  const IDEA_FILL_PEN = 0.6, IDEA_FILL_MUT = 0.3, IDEA_FILL_SEED = 0.5, IDEA_FILL_TOL = 0.4;
+  const FILL_MEMO = new Map();
+  const fillHas = (bar, tag) => bar.some(s => s && s.tg && s.tg.fn.includes(tag));
+  // non-elite pool skills with the tag, per profession pair and pool settings
+  function fillCands(m, tag) {
+    const k = [m.primary, m.secondary, m.secMod || '', m.pets ? 1 : 0, m._heroAI && !m.leader ? 1 : 0, m.allowPveOnly ? 1 : 0, m.leader ? 1 : 0, DB ? DB.all.length : 0, tag].join('|');
+    let c = FILL_MEMO.get(k);
+    if (!c) { c = pool(m).filter(s => !s.e && s.tg && s.tg.fn.includes(tag)); if (FILL_MEMO.size > 2000) FILL_MEMO.clear(); FILL_MEMO.set(k, c); }
+    return c;
+  }
+  // 2: no attribute, the grip line or a line `bar` already uses; 1: opens a third line; 0: doesn't fit
+  function fillFit(m, bar, s) {
+    if (!s.realAttr || gripLine(m, s.realAttr)) return 2;
+    const lines = new Set();
+    for (const x of bar) if (x && x.realAttr && !gripLine(m, x.realAttr)) lines.add(x.realAttr);
+    return lines.has(s.realAttr) ? 2 : (lines.size < 3 ? 1 : 0);
+  }
+  // The idea's fill hints the bar misses though a skill for them would fit.
+  function ideaFillShort(m, bar) {
+    if (!m || !m._idea || !m._ideaFill || !m._ideaFill.length || !bar) return [];
+    const out = [];
+    for (const tag of m._ideaFill) if (!fillHas(bar, tag) && fillCands(m, tag).some(s => fillFit(m, bar, s) > 0)) out.push(tag);
+    return out;
+  }
+  // Slots a fill swap may take: not locked, not an idea pin, not the elite, not the only skill meeting another hint.
+  function fillFreeSlots(m, bar, lockN, tag) {
+    const out = [];
+    for (let j = 0; j < bar.length; j++) {
+      const x = bar[j];
+      if (!x || x.e || (lockN && lockN.has(x.n)) || isIdeaPin(m, x)) continue;
+      if (m._ideaFill.some(t => t !== tag && x.tg && x.tg.fn.includes(t) && !bar.some((y, q) => q !== j && y && y.tg && y.tg.fn.includes(t)))) continue;
+      out.push(j);
+    }
+    return out;
+  }
+  // A legal skill for a missing hint that fits the bar's lines, put into a free slot (empty slots first). With
+  // emptyOnly, only empty slots are used (first-generation bars). Returns true when the bar changed.
+  function fillTry(m, bar, R, allegiance, lockN, emptyOnly) {
+    const short = ideaFillShort(m, bar.filter(Boolean));
+    if (!short.length) return false;
+    const tag = short[(R() * short.length) | 0];
+    const C = fillCands(m, tag);
+    const empty = bar.map((x, j) => j).filter(j => !bar[j]);
+    const free = empty.length ? empty : (emptyOnly ? [] : fillFreeSlots(m, bar, lockN, tag));
+    if (!free.length || !C.length) return false;
+    let best = null, bv = 0;
+    for (let t = 0, found = 0; t < 16 && found < 4; t++) {
+      const j = free[(R() * free.length) | 0], s = C[(R() * C.length) | 0];
+      if (bar.some(x => x && x.n === s.n)) continue;
+      const rest = bar.filter((x, q) => x && q !== j);
+      const f = fillFit(m, rest, s);
+      if (!f || !legalAdd(m, rest, s, allegiance)) continue;
+      found++;
+      const v = f + R() * 0.5;
+      if (v > bv) { bv = v; best = [j, s]; }
+    }
+    if (!best) return false;
+    bar[best[0]] = best[1];
+    return true;
+  }
+  // After the search: for each hint the bar still misses, try the best fitting legal skill in its weaker free slots and
+  // keep the swap when the bar loses at most IDEA_FILL_TOL (0-10 scale), stays at the idea pass mark, its rule check
+  // gets no worse, a healer or protector keeps its role, and no met team need is lost.
+  function meetIdeaFill(members, plans, allegiance, frozen, only, settings) {
+    const needsMet = () => (settings && settings.teamNeeds && typeof teamNeedsCoverage === 'function') ? ((teamNeedsCoverage(members, settings.teamNeeds) || {}).items || []).filter(it => it.need > 0 && it.have >= it.need).length : 0;
+    members.forEach((m, i) => {
+      if (!m || !m._idea || m._frozen || isBuildLocked(m) || (frozen && frozen.has(i)) || (only != null && i !== only) || !m.bar || m.bar.length !== 8) return;
+      const short = ideaFillShort(m, m.bar);
+      if (!short.length) return;
+      const ts = teamState(members, i), size = members.length, bare = Object.assign({}, m, { attrs: [] });
+      const val = b => { const ev = evaluateBar(bare, b, ts, size); return { v: mapBarScoreLinear(ev.score + searchAdj(ev, b, m)), lin: mapBarScoreLinear(ev.score) }; };
+      const lockN = new Set(((plans && plans[i] && plans[i].placed) || []).map(p => p.s.n).concat((m._locks || []).map(s => s && s.n)));
+      let bar = m.bar.slice(), cur = val(bar), changed = false;
+      const err0 = ruleErrN(m, bar, i), n0 = needsMet();
+      for (const tag of short) {
+        if (fillHas(bar, tag)) continue;
+        const slots = fillFreeSlots(m, bar, lockN, tag).sort((a, b) => (bar[a].pow || 0) - (bar[b].pow || 0)).slice(0, 4);
+        const C = fillCands(m, tag).filter(s => !bar.some(x => x.n === s.n)).map(s => [s, fillFit(m, bar, s)]).filter(c => c[1] > 0)
+          .sort((a, b) => (b[1] - a[1]) || ((b[0].pow || 0) - (a[0].pow || 0))).slice(0, 8).map(c => c[0]);
+        let best = null;
+        for (const j of slots) {
+          const rest = bar.filter((_, q) => q !== j);
+          for (const s of C) {
+            if (!fillFit(m, rest, s) || !legalAdd(m, rest, s, allegiance)) continue;
+            const nb = bar.slice(); nb[j] = s;
+            const e = val(nb);
+            if (!best || e.v > best.e.v) best = { nb, e };
+          }
+        }
+        if (!best || best.e.v < cur.v - IDEA_FILL_TOL || (best.e.lin < IDEA_MIN && cur.lin >= IDEA_MIN)) continue;
+        if ((m.role === 'healer' || m.role === 'protector') && !roleFloorOK(best.nb, m.role)) continue;
+        if (ruleErrN(m, best.nb, i) > err0) continue;
+        const keep = m.bar; m.bar = best.nb;
+        if (needsMet() < n0) { m.bar = keep; continue; }
+        m.bar = keep; bar = best.nb; cur = best.e; changed = true;
+      }
+      if (changed) { m.bar = bar; try { finalize(m, allegiance, settings); } catch (e) { /* keep the swap */ } }
+    });
+  }
   // The slot score.js (tools/ideas) tests an idea with, the same way applyIdeas sets up a slot in the app.
   function ideaSlot(x, sec) {
     const core = (x.core || []).slice(), elite = core.find(n => { const k = DB && DB.all.find(q => q.n === n); return k && k.e; }) || null;
@@ -8456,9 +9084,12 @@
   // (only ideas that suit it); a Random secondary is chosen from the idea's list, best first. A slot with no role
   // takes the idea's role; healer, protector and minion ideas only fill slots that ask for them. A user's main line
   // is kept (only ideas built in it). Ideas whose core already sat whole in a recently shown bar are drawn much less.
+  // T2: with Ranger pets off (the default) an idea whose core uses pet skills is skipped and pet add-ons are left off,
+  // the way a grip-line idea is skipped with the grip off: pet skills are only drawn with pets on (pool), so the bar
+  // could not get Charm Animal or Comfort Animal, and the user asked for no pet skills.
   function applyIdeas(spec, settings, R, rerollOnly, prev, opts) {
     if (!IDEAS || !IDEAS.n || !Array.isArray(spec) || (settings && settings.ideas === false)) return spec;
-    const skip = opts && opts._noIdea, gripOn = !(settings && settings.secMod === false);
+    const skip = opts && opts._noIdea, gripOn = !(settings && settings.secMod === false), petsOn = !!(settings && settings.pets);
     const shown = ((settings && Array.isArray(settings.avoidBars)) ? settings.avoidBars : []).slice(-300).filter(Array.isArray).map(b => new Set(b));
     const timesShown = I => { let c = 0; for (const b of shown) if (b.has(I.elite) && I.core.every(n => b.has(n))) c++; return c; };
     const prevM = rerollOnly != null && prev && prev.members ? prev.members[rerollOnly] : null;
@@ -8483,7 +9114,7 @@
       for (const I of list) {
         if (want ? I.role !== want : !IDEA_FREE_ROLES.has(I.role)) continue;
         if (kind && I.kind && I.kind !== kind) continue;
-        if ((prevM && prevM._idea === I.id) || usedElites.has(I.elite) || (I.grip && !gripOn)) continue;
+        if ((prevM && prevM._idea === I.id) || usedElites.has(I.elite) || (I.grip && !gripOn) || (I.pet && !petsOn)) continue; // T2: pet skills only with Ranger pets on
         if (secFixed && (x.secondary === 'None' ? !!I.X : !I.secs.includes(x.secondary))) continue;
         if (userLine && I.line !== userLine && !I.lines.includes(userLine)) continue;
         let w = 1 / (1 + 4 * timesShown(I));
@@ -8495,7 +9126,7 @@
       let sec = x.secondary;
       if (!secFixed) sec = I.X || (I.any && sec && sec !== RANDOM && sec !== 'None' && sec !== x.primary ? sec : pickW(I.secs.map((q, k) => [q, 1 / (1 + 0.5 * k)])));
       if (!sec || sec === x.primary) return x;
-      const extra = (I.extra[sec] || []).filter(e => gripOn || !e.grip).map(e => e.n);
+      const extra = (I.extra[sec] || []).filter(e => (gripOn || !e.grip) && (petsOn || !e.pet)).map(e => e.n);
       usedElites.add(I.elite);
       const y = Object.assign({}, x, { secondary: sec, mustSkills: I.core.concat(extra), forcedBar: [], mustElite: I.elite, _idea: I.id, _ideaFill: I.fill.slice(), _secUnlocked: false });
       if (!userLine) { y.preferred = I.line; y.prefSource = 'idea'; y._userPref = false; }
@@ -8887,7 +9518,8 @@
     f.syn = Math.min(syn, 6) / 6;
     f.combos = Math.min(barCombos(bar).length, 3) / 3;
     const ci = chainInfo(bar, !!(ts && ts.pr.get('hexed')));
-    f.dead = ci.dead.length; f.chain3 = ci.depth >= 3 ? 1 : 0;
+    const wdead = attackNeedDead(m, bar); // v420.69.43 (A11)
+    f.dead = ci.dead.length + (wdead ? wdead.length : 0); f.chain3 = ci.depth >= 3 ? 1 : 0;
     const res = bar.filter(s => s.f.has('resurrection')).length;
     f.res1 = res >= 1 ? 1 : 0; f.res2 = Math.max(0, res - 1);
     f.noSelfDef = (['physical', 'minion'].includes(role) && !bar.some(s => s.f.has('heal_self') || isProt(s))) ? 1 : 0;
@@ -8973,13 +9605,182 @@
     }
     return k;
   }
+  // ---------- review checklist penalties (worklist A3, A4, A5, A10) ----------
+  // Named score costs for bar review checklist rules the fitted features barely see. rulePenalties returns a list of
+  // { key, pts, text, skills }: pts are 1..10 bar points evaluateBarRaw takes off, text is the card note, skills names
+  // the skills to blame (repairMember tries to swap those first). Every rule reads the skill text in data.js:
+  //   condition (rule 3)   a skill whose tagged condition ("if you are enchanted", "if target foe is bleeding", "if target
+  //                        is knocked down", Cracked Armor...) nothing on the bar or team sets up. Stances are not
+  //                        enchantments (tagGives only counts enchantment spells).
+  //   spiritKill (rule 5)  a skill that destroys your own spirits on a spirit-pack bar (Feast of Souls, Reclaim Essence,
+  //                        Rupture Soul, Spirit to Flesh), unless the idea asks for it.
+  //   triggers (rules 6, 7) a payoff that fires per spirit attack (Painful Bond), per weapon spell cast (Wielder's Remedy,
+  //                        Wielder's Zeal) or per enchantment on you (Mystic Regeneration, Dwayna's Touch...) with too
+  //                        few of those on the bar.
+  //   weaponAttr (rule 2)  a bar that swings a weapon with less than 9 in a weapon attribute.
+  //   mainLine, lines, oneSkill12 (rule 9)  the main (preferred) line below another line, more than 3 lines with points,
+  //                        10+ points in a side line that only one non-elite skill uses. A 4th line of leftover points
+  //                        costs little (lines): the attribute solver puts them there more than the skills do.
+  //   adrenaline, adrenCharge (rules 12, 14, 16)  more than 4 adrenaline skills; adrenaline skills with too few attacks
+  //                        to charge them (none at all on a bar that doesn't swing a weapon).
+  // Sized so a broken bar like R6 (W/P shouts: no weapon attribute, 5 adrenaline skills, 1 attack) loses about 2 points
+  // while sound bars lose nothing.
+  const RP_SPIRIT_KILL_RE = /destroy all nearby allies' spirits|all of your spirits die|target (touched )?allied spirit is destroyed/i;
+  const RP_SPIRIT_ATK_RE = /spirit'?s attacks?|attacks by (that|this) spirit|struck by its attack|spirits deal .*? with attacks/i;
+  const RP_W = { condition: 0.35, conditionWeak: 0.6, conditionCap: 1.2, spiritKill: 1.0, spiritAtk: 0.3, weaponSpell: 0.35, enchant: 0.25, weaponNone: 0.9, weaponLow: 0.1, mainLine: 0.25, mainLineStep: 0.1, mainLineCap: 0.7, lines: 0.15, oneSkill12: 0.3, adrenaline: 0.45, adrenCharge: 0.4, adrenDead: 0.5, silence: 0.35 };
+  const RP_WEAPON_MIN = 9;
+  function rpInfo(s) {
+    if (s._rp) return s._rp;
+    const d = String(s.d || '');
+    const g = tagGives(s);
+    const r = {
+      spiritKill: RP_SPIRIT_KILL_RE.test(d),
+      spiritAtk: (s.spirit || s.n === 'Signet of Spirits') && RP_SPIRIT_ATK_RE.test(d) ? (s.n === 'Signet of Spirits' ? 3 : 1) : 0,
+      perSpiritHit: !s.spirit && /hit by a spirit's attack/i.test(d),
+      perWeaponSpell: /whenever you cast a weapon spell/i.test(d),
+      perEnchant: /for each enchantment( \(maximum of \d+\))? on you/i.test(d),
+      weaponSpell: /weapon spell/i.test(s.t || '') || !!(s.tg && s.tg.fn.includes('weapon_spell')),
+      selfEnch: g.has('self_enchanted') || (s.f.has('enchantment') && (s.f.has('self_only') || s.pr.includes('dervish_enchant'))),
+      ownAttack: !!s.isAttack && s.t !== 'Pet attack',
+      weakAlone: !!(s.tg && s.tg.cost.includes('weak_alone')),
+    };
+    try { s._rp = r; } catch (e) { /* frozen */ }
+    return r;
+  }
+  // Does this bar swing a weapon? A physical bar does, and so does a martial primary that brings attack or adrenaline skills.
+  function rpWeaponFighter(m, bar) {
+    const role = m && m.role;
+    if (role === 'physical' || role === 'melee' || role === 'ranged') return true;
+    return !!(m && MARTIAL_PROFS.has(m.primary) && bar.some(s => rpInfo(s).ownAttack || s.ad > 0));
+  }
+  function rulePenalties(m, bar, ts, attrs, tsy) {
+    const out = [];
+    bar = (bar || []).filter(Boolean);
+    if (!m || !bar.length) return out;
+    attrs = attrs || m.attrs || [];
+    const add = (key, pts, text, skills) => { if (pts > 0.001) out.push({ key, pts: Math.round(pts * 100) / 100, text, skills: skills || [] }); };
+    const inf = bar.map(rpInfo);
+    // rule 3: conditional skills with nothing to set them up ("you have a condition" is left out: foes supply it)
+    {
+      const miss = [];
+      const cand = tsy ? new Set(tsy.miss) : null; // tagSynergy already found the skills with an unmet need
+      let giv = null; // state -> how many skills on the bar give it, built only when some skill has a need
+      for (const s of bar) {
+        if (!s.tg || !s.tg.needs.length || (cand && !cand.has(s.n))) continue;
+        if (!giv) { giv = new Map(); for (const x of bar) if (x.tg) for (const st of tagGives(x)) giv.set(st, (giv.get(st) || 0) + 1); }
+        const own = tagGives(s);
+        const g = { has: st => (giv.get(st) || 0) - (own.has(st) ? 1 : 0) > 0 }; // what the rest of the bar gives (tagGivesOf(bar, s))
+        for (const st of s.tg.needs) {
+          if (TAG_FIGHT.has(st) || st === 'self_attacking' || st === 'self_casting' || st === 'self_conditioned' || g.has(st)) continue;
+          if (!tagNeedMet(st, s, bar, g, ts)) { miss.push(s.n); break; }
+        }
+      }
+      let pts = 0;
+      for (const n of miss) { const s = bar.find(x => x.n === n); pts += (s && rpInfo(s).weakAlone) ? RP_W.conditionWeak : RP_W.condition; }
+      if (miss.length) add('condition', Math.min(RP_W.conditionCap, pts), 'nothing on the bar sets up ' + miss.slice(0, 3).join(', '), miss);
+    }
+    // rule 5: spirit killers on a spirit-pack bar
+    if (inf.some(x => x.spiritKill)) {
+      const spiritN = bar.reduce((a, s, i) => a + (inf[i].spiritAtk >= 3 ? 3 : (s.spirit ? 1 : 0)), 0);
+      const needsSpirit = bar.some((s, i) => !inf[i].spiritKill && s.tg && s.tg.needs.includes('spirit'));
+      if (spiritN >= 2 || (spiritN >= 1 && needsSpirit)) {
+        const must = new Set([].concat(m.mustSkills || [], m.lockedNames || [], m.mustElite ? [m.mustElite] : []));
+        const k = bar.filter((s, i) => inf[i].spiritKill && !must.has(s.n)).map(s => s.n);
+        if (k.length) add('spiritKill', RP_W.spiritKill * k.length, k.join(', ') + ' destroys your own spirits on a spirit bar', k);
+      }
+    }
+    // rules 6 and 7: payoffs with too few triggers
+    if (inf.some(x => x.perSpiritHit || x.perWeaponSpell || x.perEnchant)) {
+      const atkSpirits = inf.reduce((a, x) => a + x.spiritAtk, 0) + (ts && ts.tg && ts.tg.get('spirit') ? 1 : 0);
+      const wSpells = inf.filter(x => x.weaponSpell).length;
+      const selfEnch = inf.filter(x => x.selfEnch).length;
+      bar.forEach((s, i) => {
+        const x = inf[i];
+        if (x.perSpiritHit && atkSpirits < 3) add('triggers', RP_W.spiritAtk * (3 - atkSpirits), s.n + ' needs several attacking spirits (' + atkSpirits + ' on the bar)', [s.n]);
+        if (x.perWeaponSpell) { const n = wSpells - (x.weaponSpell ? 1 : 0); if (n < 2) add('triggers', RP_W.weaponSpell * (2 - n), s.n + ' needs several weapon spells (' + n + ' on the bar)', [s.n]); }
+        if (x.perEnchant && selfEnch < 3) add('triggers', RP_W.enchant * (3 - selfEnch), s.n + ' scales with enchantments on you (' + selfEnch + ' on the bar)', [s.n]);
+      });
+    }
+    // rule 2: weapon fighters fund a weapon
+    const fighter = rpWeaponFighter(m, bar);
+    const rankOf = a => { const e = attrs.find(x => x && x[0] === a); return e ? (e[1] | 0) : 0; };
+    if (fighter && attrs.length) {
+      const req = [...new Set(bar.map(s => (rpInfo(s).ownAttack ? attackRequiredAttr(s) : null)).filter(Boolean))];
+      const cand = req.length ? req : Object.keys(WEAPON_ATTR);
+      const best = Math.max(0, ...cand.map(rankOf));
+      if (best < RP_WEAPON_MIN) add('weaponAttr', best <= 0 ? RP_W.weaponNone : RP_W.weaponLow * (RP_WEAPON_MIN - best), best <= 0 ? 'swings a weapon with no weapon attribute (needs 9+)' : 'weapon attribute only ' + best + ' (needs 9+)');
+    }
+    // rule 9: the main line on top, 3 lines max, no 10+ side line for one skill
+    if (attrs.length) {
+      const pts = attrs.filter(x => x && x[1] > 0);
+      const top = Math.max(0, ...pts.map(x => x[1]));
+      const pref = m._gaPref ? null : m.preferredMainAttr; // a search-picked line is a knob, not the bar's asked main line
+      if (pref && bar.some(s => s.realAttr === pref)) {
+        const pr = rankOf(pref);
+        if (pr < top) { const lead = pts.find(x => x[1] === top)[0]; add('mainLine', Math.min(RP_W.mainLineCap, RP_W.mainLine + RP_W.mainLineStep * (top - pr)), 'main line ' + pref + ' ' + pr + ' sits below ' + lead + ' ' + top); }
+      }
+      // 4+ skill lines are already scored (lines4); this catches a 4th line of leftover points (Strength 6 that nothing
+      // uses). Up to 3 spare points buy nothing else, so they don't count as a line.
+      const skillLines = new Set(bar.map(s => s.realAttr).filter(a => a && !gripLine(m, a))).size;
+      const real = pts.filter(x => x[1] >= 4).length;
+      const extra = Math.max(0, real - 3) - Math.max(0, skillLines - 3);
+      if (extra > 0) add('lines', RP_W.lines * extra, real + ' attribute lines with points (3 max)');
+      for (const [a, v] of pts) {
+        if (v < 10 || a === pref || a === PRIMARY[m.primary] || WEAPON_ATTR[a]) continue;
+        const users = bar.filter(s => s.realAttr === a);
+        if (users.length === 1 && !users[0].e) add('oneSkill12', RP_W.oneSkill12 + 0.1 * (v - 10), a + ' ' + v + ' for one skill (' + users[0].n + ')', [users[0].n]);
+      }
+    }
+    // rule 5: no spells under a silence. Vow of Silence ("you cannot cast Spells") and Shroud of Silence ("all of your
+    // spells are disabled for 15 seconds") leave room for about 2 spells cast between uses (a Dervish's own enchantments
+    // are Enchantment Spells too); more than that sit dead most of the fight.
+    {
+      const sil = bar.find(s => s.n === 'Vow of Silence' || s.n === 'Shroud of Silence');
+      if (sil) {
+        const must = new Set([].concat(m.mustSkills || [], m.lockedNames || [], m.mustElite ? [m.mustElite] : []));
+        const sp = bar.filter(s => s !== sil && /spell/i.test(s.t || ''));
+        const over = sp.length - 2, blame = sp.filter(s => !must.has(s.n)).map(s => s.n);
+        if (over > 0) add('silence', RP_W.silence * over, sp.length + ' spells on a ' + sil.n + ' bar, which can\'t cast them while it lasts', blame);
+      }
+    }
+    // rules 12, 14, 16: adrenaline
+    {
+      const adr = bar.filter(s => s.ad > 0);
+      if (adr.length > 4) add('adrenaline', RP_W.adrenaline * (adr.length - 4), adr.length + ' adrenaline skills (3 to 4 fire reliably)', adr.filter(s => !s.e).map(s => s.n));
+      const atk = inf.filter(x => x.ownAttack).length;
+      const adrNon = adr.filter(s => !rpInfo(s).ownAttack);
+      if (!fighter) {
+        // a caster doesn't swing a weapon, so only an energy attack skill builds adrenaline (an adrenaline attack can't charge itself)
+        if (adr.length && !bar.some((s, i) => inf[i].ownAttack && !(s.ad > 0))) add('adrenCharge', Math.min(1.5, RP_W.adrenDead * adr.length), 'adrenaline skills with no attacks to charge them (' + adr.map(s => s.n).slice(0, 3).join(', ') + ')', adr.filter(s => !s.e).map(s => s.n));
+      } else {
+        const short = Math.ceil(adrNon.length / 2) - atk;
+        if (short > 0) add('adrenCharge', RP_W.adrenCharge * Math.min(3, short), adr.length + ' adrenaline skills with only ' + atk + ' attack' + (atk === 1 ? '' : 's') + ' to charge them', adrNon.filter(s => !s.e).map(s => s.n));
+      }
+    }
+    return out;
+  }
+  // For repairMember: the skills the checklist penalties blame (a spirit killer, a dead or surplus adrenaline skill, a
+  // lone skill holding a 10+ side line), and what kind of skill would feed a payoff that is short of triggers.
+  function rpRepairHints(m, bar, ts) {
+    const blame = new Set(); let want = null;
+    bar = (bar || []).filter(Boolean);
+    if (!m || !bar.length) return { blame, want };
+    const attrs = (m.attrs && m.attrs.length) ? m.attrs : solveAttributes(m, bar);
+    for (const p of rulePenalties(m, bar, ts, attrs)) if (p.key === 'spiritKill' || p.key === 'adrenaline' || p.key === 'adrenCharge' || p.key === 'oneSkill12' || p.key === 'silence') p.skills.forEach(n => blame.add(n));
+    const inf = bar.map(rpInfo), preds = [];
+    if (inf.some(x => x.perSpiritHit) && inf.reduce((a, x) => a + x.spiritAtk, 0) < 3) preds.push(s => rpInfo(s).spiritAtk > 0);
+    if (inf.some(x => x.perWeaponSpell) && inf.filter(x => x.weaponSpell).length < 2) preds.push(s => rpInfo(s).weaponSpell);
+    if (inf.some(x => x.perEnchant) && inf.filter(x => x.selfEnch).length < 3) preds.push(s => rpInfo(s).selfEnch);
+    if (preds.length) want = s => preds.some(f => f(s));
+    return { blame, want };
+  }
   function evaluateBar(m, bar, ts, size) {
     if (LEGACY_SCORING) return evaluateBarLegacy(m, bar, ts, size);
     if (!EVAL_MEMO || (m && m.attrs && m.attrs.length)) return evaluateBarRaw(m, bar, ts, size);
     const key = memberKey(m) + '#' + barKey(bar) + '#' + tsKey(ts, bar) + '#' + size;
     let r = EVAL_MEMO.get(key);
     if (!r) { r = evaluateBarRaw(m, bar, ts, size); if (EVAL_MEMO.size > 30000) EVAL_MEMO.clear(); EVAL_MEMO.set(key, r); }
-    return { score: r.score, issues: r.issues.slice(), unset: r.unset };
+    return { score: r.score, issues: r.issues.slice(), unset: r.unset, penalties: r.penalties };
   }
   function evaluateBarRaw(m, bar, ts, size) {
     const issues = [];
@@ -9006,6 +9807,7 @@
     const ci = chainInfo(bar, !!ts.pr.get('hexed'));
     if (ci.depth >= 3) { s10 -= (m && m.leader) ? 1.5 : 8; issues.push('strict chain of ' + ci.depth); }
     if (ci.dead.length) { s10 -= 1.0 * ci.dead.length; issues.push('dead: ' + ci.dead.join(', ')); }
+    { const wd = attackNeedDead(ms, bar); if (wd) { s10 -= 1.0 * wd.length; issues.push('dead (no attacks of its kind): ' + wd.join(', ')); } } // v420.69.43 (A11)
     { const up = upkeepIssue(m, bar); if (up) { s10 -= up.level === 'error' ? 5 : 1.2; issues.push(up.text); } }
     if (m && (m.role === 'healer' || m.role === 'protector' || m._forceUA) && (m.primary === 'Monk' || m.secondary === 'Monk') && bar.some(s => s.n === 'Unyielding Aura')) s10 += 0.35;
     const res = bar.filter(s => s.f.has('resurrection')).length; if (res > 1) { s10 -= 0.5 * (res - 1); issues.push('redundant res'); }
@@ -9017,11 +9819,16 @@
     if (f.stance0 && suitableStances(m, bar, pool(m)).length) issues.push('no stance');
     if (stanceN > 2) { s10 -= 0.7; issues.push(stanceN + ' stances (stances overwrite each other)'); }
     let unset = Math.round(f.unmet * 4);
-    { const tsy = tagSynergy(bar, ts); if (tsy.miss.length) { unset += new Set(tsy.miss).size; issues.push('nothing here sets up ' + [...new Set(tsy.miss)].slice(0, 2).join(' or ')); } }
+    // review checklist rules (rulePenalties): each one costs its named points and shows its note
+    const tsy = tagSynergy(bar, ts);
+    const penalties = rulePenalties(ms, bar, ts, ms.attrs, tsy);
+    for (const p of penalties) s10 -= p.pts;
+    { if (tsy.miss.length) { unset += new Set(tsy.miss).size; if (!penalties.some(p => p.key === 'condition')) issues.push('nothing here sets up ' + [...new Set(tsy.miss)].slice(0, 2).join(' or ')); } }
+    for (const p of penalties) issues.push(p.text);
     { const weak = bar.filter(s => s.pow < 1.5).length; if (weak >= 2) issues.push(weak + ' weak skills'); }
     // back onto the raw scale the rest of the engine uses (mapBarScore / mapBarScoreLinear turn it into 1..10)
     const raw = GA.rawScoreLo + (s10 - 1) / 9 * (GA.rawScoreHi - GA.rawScoreLo);
-    return { score: Math.round(raw * 10) / 10, issues, unset };
+    return { score: Math.round(raw * 10) / 10, issues, unset, penalties };
   }
   let LEGACY_SCORING = false;
   function setLegacyScoring(v) { LEGACY_SCORING = !!v; return LEGACY_SCORING; }
@@ -9029,5 +9836,5 @@
   function setQualityGen(v) { QUALITY_GEN = !!v; return QUALITY_GEN; }
   return { _internal: { buildBar: (...a) => buildBar(...a), addScore: (...a) => addScore(...a), teamState: (...a) => teamState(...a), enforcePet: (...a) => enforcePet(...a), enforceStances: (...a) => enforceStances(...a), chooseWeapon: (...a) => chooseWeapon(...a), isMinionMaking, reseatLocks, parseLockItems, cloneFrozen }, FOCUS, INSIGNIA, isSpiritSkill, skillRoles, countRoleSkills, isMinionMaster, isMinionMaking, isMinionUpkeep, slotIsPinned, assignCountNeeds, assignMonkBackline, slotCanBeMonkRole, detectHealerProtectorConflict, detectTeamNeedConflicts, applyReservedRoleTags, qualifiesNeed, qualifiesHealer, qualifiesProtector, TEAM_NEED_DEFS, attachNeedMetTags, isMinionMaster, chooseWeapon, needsPet, roleNeeds, prefOK, prefCount, PREF_MIN, SECMOD_EFFECT, PROFS, ABBR, PRIMARY, PRIMARY_EFFECT, ROLES, ROLE_LABEL, HEROES, HERO_LIMIT_DEFAULT, init, generateParty, generatePartyGA, hiddenSeed, validateBar, validateParty, pvCompositions: (...a) => pvCompositions(...a), pvValidComps: (...a) => pvValidComps(...a), PV, mapBarScore, mapBarScoreLinear, teamScoreMax, teamScoreParts, teamNeedsChip, scoreMember, coverageReward, ATTR_TABLE, GA, TEAM_NEED_PRESETS, CORE_PRESETS, MORE_PRESETS, scaledPresetNeeds, presetIdentities, applyPresetIdentities, forceExactTeamNeeds, alsoRolesOf, alsoRoleSkillOK, alsoRoleCount, isDedicatedControl, enforceExactRoleCounts, coerceLockPlan, evaluateBar, chainInfo, fit, analyzeTeam, effectiveRank, describe, titleRank, checkHeroLimits, rng, pool, isStanceSkill, wantsStance, stanceWhy, skillById, hydrateMember, hydrateParty, snapshotMember, validateLocks, isLocked, isBuildLocked, findNamedSkill, parseLockItems, reseatLocks, skillDamageTypes, skillDirectDamage, skillEfficiency, barDamageProfile, energyBudget, energyRating, barCombos, partyDamageMix, isDefenseOrUtility, attachQuality, setQualityGen,
     skillTypeOf, skillSubtypeOf, hasEffect, hasMech, pickArchetype, typeDiversityCap: diversityCap, skillTypeFromT, isRes, isHardRes, hardResReachable, ROLE_FLOOR, ROLE_TARGET, roleFloorOK, roleFloorShort, roleFitCount, barRole, isRealAllyHeal, isRealAllyProt, roleSkillOK, roleSkillCount, barUsedAttrs, drawMemberSetup, legalMainAttrs, SPIRIT_SPAM_MIN, isSpiritSpammer, cardRoleOf, HERO_PROF_ORDER, heroSortBucket, orderPartyHeroes, backlineSlots, HERO_ROLE_ORDER, heroRoleBucket, HERO_LINE_ORDER, heroLineBucket, ROLE_PICKER, isGenExcluded, resUaCombined, detectForceUAPlacement, normalizeSpecPairs, clampPartySpec, sanitizeSpecPrefs, isEnergySkill, isUnfundedProfessionSkill, attrCoveredByHandle, investedRank, qualifiesSpirits, effectiveTeamNeeds, presetIdentityQueue, enforceLocksFinal, analyzedRole, finalizeTeam, upkeepPips, basePips, netRegenPips, hasEnergyAnswer, upkeepIssue, displayRole, roleLabelOf, physKindOf, attackKind, normalizePhysRoles, reorderHeroes, applyHeroOrder, remapLabelsAfterOrder, isBanned, BANNED, resolveRandomProfessions, applyDefaultPhysKinds, hardResCount, hardResStatus, hardResTarget, MIN_HARD_RES, mergeTeamNeeds, teamNeedsCoverage, playGuide, damageMixHave, MAX_PVE, memberLabel, memberShort, memberRole, skillLegalityErrors, attributeLegalityErrors, partyMemberErrors, partyWarnings, importTemplate, eliteOptions, replaceElite, skillOptions, replaceSkill, retuneLeftoverLine, mainAttrNotes,
-    POOL_KEYS, POOL_LABEL, normSkillName, matchSkillName, suggestRole, poolShell, repairPoolBar, finishPoolMember, setPools, poolsLoaded, poolEntries, setIdeas, ideasLoaded, ideaSlot, barFeatures, FEATURE_KEYS, barStyle, setupPayoff, setupPayoffs, usesGrip, tagSynergy, setSkillPrior, buildSkillPrior, evaluateBarLegacy, setLegacyScoring, SCORE_W, normPools, poolEntryFits, choosePoolBars, solveAttributes: (...a) => solveAttributes(...a) };
+    POOL_KEYS, POOL_LABEL, normSkillName, matchSkillName, suggestRole, poolShell, repairPoolBar, finishPoolMember, setPools, poolsLoaded, poolEntries, setIdeas, ideasLoaded, ideaSlot, barFeatures, FEATURE_KEYS, barStyle, setupPayoff, setupPayoffs, rulePenalties, usesGrip, tagSynergy, setSkillPrior, buildSkillPrior, evaluateBarLegacy, setLegacyScoring, SCORE_W, normPools, poolEntryFits, choosePoolBars, solveAttributes: (...a) => solveAttributes(...a) };
 });
