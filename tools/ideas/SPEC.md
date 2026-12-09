@@ -104,7 +104,7 @@ whatever the primary. Each thread writes **5-8 splash packages for its own profe
 4. The core spans at most 2 attribute lines. A secondary's own attribute (the grip line) and no-attribute skills don't count.
 5. **Originality.** The core shares at most 3 skills with any one community or pre-made bar, and the core plus any one `extra` list shares at most 4. Known combos can be borrowed, but an idea is never a copy of a known bar.
 6. **No near-duplicates.** Two ideas of the same primary share at most 2 core skills. Two ideas around the same elite must therefore differ in their other core skills; if two ideas would share 3, merge them and list both secondaries in `with`.
-7. `extra` skills belong to the secondary they're listed under, are in `with`, aren't elite, and aren't already in the core.
+7. `extra` skills belong to the secondary they're listed under, are in `with`, aren't elite, and aren't already in the core. An `extra` attack uses the same weapon as the core's attacks: no bow shot on a dagger bar, no spear attack on a bow bar, and no Strength or other melee attack beside bow or spear attacks (validate.js reports it as an error).
 8. Field formats and lengths as in section 3. `fill` uses known function names.
 
 ## 5. The engine test (score.js)

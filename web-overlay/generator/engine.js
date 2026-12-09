@@ -3880,7 +3880,11 @@
         m.bar.push(sk);
       }
     }
+    // E3: the pet anchor may swap out a skill the attributes above were solved for (a spear attack's Spear Mastery
+    // left behind as unused points), so solve them again when it changes the bar.
+    const sig = m.bar.map(s => s && s.n).join('|');
     ensurePetAnchor(m, allegiance);
+    if (m.bar.map(s => s && s.n).join('|') !== sig && !isBuildLocked(m)) m.attrs = solveAttributes(m, m.bar);
     repairUnfundedAndElite(m);
     m.codeSkills = m.bar.map(s => ({ id: s.k && allegiance === 'K' ? s.k : s.g, name: s.n, profession: s.p, elite: s.e, pve: s.v }));
     m.code = C.encodeBar(m.primary, m.secondary, m.attrs, m.codeSkills, pveAllowed(m));
@@ -8975,7 +8979,10 @@
   // the bar loses little for it.
   const IDEA_FILL_PEN = 0.6, IDEA_FILL_MUT = 0.3, IDEA_FILL_SEED = 0.5, IDEA_FILL_TOL = 0.4;
   const FILL_MEMO = new Map();
-  const fillHas = (bar, tag) => bar.some(s => s && s.tg && s.tg.fn.includes(tag));
+  // E7: a skill that only works while you cast spells (Aura of Restoration's heal and energy) meets a hint only on a
+  // bar with spells to cast.
+  const fillLive = (s, bar) => !(s.tg.needs.includes('self_casting')) || tagNeedMet('self_casting', s, bar.filter(Boolean).concat(bar.includes(s) ? [] : [s]), null, null);
+  const fillHas = (bar, tag) => bar.some(s => s && s.tg && s.tg.fn.includes(tag) && fillLive(s, bar));
   // non-elite pool skills with the tag, per profession pair and pool settings
   function fillCands(m, tag) {
     const k = [m.primary, m.secondary, m.secMod || '', m.pets ? 1 : 0, m._heroAI && !m.leader ? 1 : 0, m.allowPveOnly ? 1 : 0, m.leader ? 1 : 0, DB ? DB.all.length : 0, tag].join('|');
@@ -8994,7 +9001,7 @@
   function ideaFillShort(m, bar) {
     if (!m || !m._idea || !m._ideaFill || !m._ideaFill.length || !bar) return [];
     const out = [];
-    for (const tag of m._ideaFill) if (!fillHas(bar, tag) && fillCands(m, tag).some(s => fillFit(m, bar, s) > 0)) out.push(tag);
+    for (const tag of m._ideaFill) if (!fillHas(bar, tag) && fillCands(m, tag).some(s => fillFit(m, bar, s) > 0 && fillLive(s, bar))) out.push(tag);
     return out;
   }
   // Slots a fill swap may take: not locked, not an idea pin, not the elite, not the only skill meeting another hint.
@@ -9024,7 +9031,7 @@
       if (bar.some(x => x && x.n === s.n)) continue;
       const rest = bar.filter((x, q) => x && q !== j);
       const f = fillFit(m, rest, s);
-      if (!f || !legalAdd(m, rest, s, allegiance)) continue;
+      if (!f || !fillLive(s, rest) || !legalAdd(m, rest, s, allegiance)) continue;
       found++;
       const v = f + R() * 0.5;
       if (v > bv) { bv = v; best = [j, s]; }
@@ -9056,7 +9063,7 @@
         for (const j of slots) {
           const rest = bar.filter((_, q) => q !== j);
           for (const s of C) {
-            if (!fillFit(m, rest, s) || !legalAdd(m, rest, s, allegiance)) continue;
+            if (!fillFit(m, rest, s) || !fillLive(s, rest) || !legalAdd(m, rest, s, allegiance)) continue;
             const nb = bar.slice(); nb[j] = s;
             const e = val(nb);
             if (!best || e.v > best.e.v) best = { nb, e };
@@ -9469,8 +9476,15 @@
   // Is skill s's need `st` met by the rest of the bar, the team, or the fight itself?
   function tagNeedMet(st, s, bar, g, ts) {
     if (TAG_FIGHT.has(st)) return true;
+    // E6: foes put conditions on you in any fight (Remedy Signet), though a bar that does it itself still earns synergy.
+    if (st === 'self_conditioned') return true;
     if (st === 'self_attacking') return bar.some(x => x !== s && x.isAttack) || s.isAttack;
-    if (st === 'self_casting') return bar.some(x => x !== s && /spell|hex|enchant|signet|well|ward|glyph/i.test(x.t));
+    // E4: "each time you cast a spell" (Aura of Restoration, Glyph of Lesser Energy, Channeling...) needs 2 more spells
+    // on the bar; signets, glyphs and other skills don't count. Deadly Paradox speeds up Assassin skills.
+    if (st === 'self_casting') {
+      if (s.n === 'Deadly Paradox') return bar.filter(x => x !== s && x.p === 'Assassin' && !x.isAttack).length >= 2;
+      return bar.filter(x => x !== s && /spell/i.test(x.t || '')).length >= 2;
+    }
     if (g.has(st)) return true;
     // v420.69.42: "create a creature" (Explosive Growth, Boon of Creation, Spirit's Gift) and "summoned creature you
     // control" (Signet of Creation, Swap) are met by minions as well as spirits.
@@ -9488,7 +9502,10 @@
       if (!s.tg || !s.tg.needs.length) continue;
       const g = tagGivesOf(bar, s);
       for (const st of s.tg.needs) {
-        if (TAG_FIGHT.has(st) || st === 'self_attacking' || st === 'self_casting') continue;
+        if (TAG_FIGHT.has(st) || st === 'self_attacking') continue;
+        // E4: a casting need that the bar can't meet is listed (repair swaps it, rulePenalties charges it) but not
+        // counted in the fitted unmet feature, which was trained without it.
+        if (st === 'self_casting') { if (!tagNeedMet(st, s, bar, g, ts)) miss.push(s.n); continue; }
         if (g.has(st)) syn++;
         else if (!tagNeedMet(st, s, bar, g, ts)) { unmet++; miss.push(s.n); }
       }
@@ -9647,11 +9664,30 @@
     try { s._rp = r; } catch (e) { /* frozen */ }
     return r;
   }
-  // Does this bar swing a weapon? A physical bar does, and so does a martial primary that brings attack or adrenaline skills.
+  // Does this bar swing a weapon for damage? A physical bar does, and so does a martial primary that brings attack
+  // skills. E1: adrenaline skills alone mark only a Warrior (barSwingKind funds its weapon too); a Paragon, Dervish or
+  // Assassin support with adrenaline chants and no attack skills charges them with plain hits and needs no weapon
+  // damage, so it pays no weaponAttr cost and the solver puts no points in a weapon nothing on the bar uses (E3).
   function rpWeaponFighter(m, bar) {
     const role = m && m.role;
     if (role === 'physical' || role === 'melee' || role === 'ranged') return true;
-    return !!(m && MARTIAL_PROFS.has(m.primary) && bar.some(s => rpInfo(s).ownAttack || s.ad > 0));
+    return !!(m && MARTIAL_PROFS.has(m.primary) && bar.some(s => rpInfo(s).ownAttack || (s.ad > 0 && m.primary === 'Warrior')));
+  }
+  // E2: how well a bar charges adrenaline besides its attack skills, in attack-skill equivalents. A skill that gives
+  // its user strikes of adrenaline ("Make Your Time!", "To The Limit!", Rage of the Ntouka; Signet of Aggression and
+  // Soldier's Defense under an energy shout or chant) counts 2; a skill that speeds adrenaline gain on hits (Dark Fury,
+  // Focused Anger, Weapon of Fury, Onslaught...) counts 1 when the bar hits at all.
+  function rpAdrenalineSources(bar, hits) {
+    let src = 0, booster = 0;
+    const energyShout = bar.some(x => adrFlags(x) & 16);
+    for (const s of bar) {
+      if (s.isAttack) continue;
+      const f = adrFlags(s);
+      if (f & 2) continue; // "lose all adrenaline" (Inspirational Speech gives it away)
+      if ((f & 4) || ((f & 8) && energyShout)) src += 2;
+      else if (hits && !(s.ad > 0) && s.tg && (s.tg.fn.includes('adren_gain_self') || s.tg.fn.includes('adren_gain_party'))) booster++;
+    }
+    return src + Math.min(booster, 1);
   }
   function rulePenalties(m, bar, ts, attrs, tsy) {
     const out = [];
@@ -9671,7 +9707,7 @@
         const own = tagGives(s);
         const g = { has: st => (giv.get(st) || 0) - (own.has(st) ? 1 : 0) > 0 }; // what the rest of the bar gives (tagGivesOf(bar, s))
         for (const st of s.tg.needs) {
-          if (TAG_FIGHT.has(st) || st === 'self_attacking' || st === 'self_casting' || st === 'self_conditioned' || g.has(st)) continue;
+          if (TAG_FIGHT.has(st) || st === 'self_attacking' || g.has(st)) continue;
           if (!tagNeedMet(st, s, bar, g, ts)) { miss.push(s.n); break; }
         }
       }
@@ -9706,8 +9742,12 @@
     const rankOf = a => { const e = attrs.find(x => x && x[0] === a); return e ? (e[1] | 0) : 0; };
     if (fighter && attrs.length) {
       const req = [...new Set(bar.map(s => (rpInfo(s).ownAttack ? attackRequiredAttr(s) : null)).filter(Boolean))];
-      const cand = req.length ? req : Object.keys(WEAPON_ATTR);
-      const best = Math.max(0, ...cand.map(rankOf));
+      // E3: with no attack that names its attribute, only the weapon the solver funds counts (chooseWeapon, the one
+      // barUsedAttrs accepts), so points put in another weapon line to dodge this cost don't trip the unused-points
+      // rule; a bar with no weapon at all has nothing to fund.
+      let cand = req;
+      if (!cand.length) { const cls = chooseWeapon(m, bar), wa = cls && ATTR_OF_WEAPON[cls]; cand = wa ? [wa] : []; }
+      const best = cand.length ? Math.max(0, ...cand.map(rankOf)) : RP_WEAPON_MIN;
       if (best < RP_WEAPON_MIN) add('weaponAttr', best <= 0 ? RP_W.weaponNone : RP_W.weaponLow * (RP_WEAPON_MIN - best), best <= 0 ? 'swings a weapon with no weapon attribute (needs 9+)' : 'weapon attribute only ' + best + ' (needs 9+)');
     }
     // rule 9: the main line on top, 3 lines max, no 10+ side line for one skill
@@ -9749,11 +9789,15 @@
       if (adr.length > 4) add('adrenaline', RP_W.adrenaline * (adr.length - 4), adr.length + ' adrenaline skills (3 to 4 fire reliably)', adr.filter(s => !s.e).map(s => s.n));
       const atk = inf.filter(x => x.ownAttack).length;
       const adrNon = adr.filter(s => !rpInfo(s).ownAttack);
-      if (!fighter) {
-        // a caster doesn't swing a weapon, so only an energy attack skill builds adrenaline (an adrenaline attack can't charge itself)
-        if (adr.length && !bar.some((s, i) => inf[i].ownAttack && !(s.ad > 0))) add('adrenCharge', Math.min(1.5, RP_W.adrenDead * adr.length), 'adrenaline skills with no attacks to charge them (' + adr.map(s => s.n).slice(0, 3).join(', ') + ')', adr.filter(s => !s.e).map(s => s.n));
+      // E1, E2: a martial primary carries a weapon and hits between skills (one attack's worth of charge with no attack
+      // skills), and skills that give adrenaline charge the rest.
+      const swings = !!(m && MARTIAL_PROFS.has(m.primary));
+      const src = adr.length ? rpAdrenalineSources(bar, swings || atk > 0) : 0;
+      if (!fighter && !swings) {
+        // a caster doesn't swing a weapon, so only an energy attack skill or an adrenaline skill source builds it (an adrenaline attack can't charge itself)
+        if (adr.length && !src && !bar.some((s, i) => inf[i].ownAttack && !(s.ad > 0))) add('adrenCharge', Math.min(1.5, RP_W.adrenDead * adr.length), 'adrenaline skills with no attacks to charge them (' + adr.map(s => s.n).slice(0, 3).join(', ') + ')', adr.filter(s => !s.e).map(s => s.n));
       } else {
-        const short = Math.ceil(adrNon.length / 2) - atk;
+        const short = Math.ceil(adrNon.length / 2) - Math.max(atk, swings ? 1 : 0) - src;
         if (short > 0) add('adrenCharge', RP_W.adrenCharge * Math.min(3, short), adr.length + ' adrenaline skills with only ' + atk + ' attack' + (atk === 1 ? '' : 's') + ' to charge them', adrNon.filter(s => !s.e).map(s => s.n));
       }
     }

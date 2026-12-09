@@ -15,6 +15,25 @@ const { ideas, splash } = C.readIdeaFiles(files);
 const errs = [], warns = [], ids = new Set(), perPrimary = {};
 const E = (x, m) => errs.push((x && x.id ? x.id : '?') + ': ' + m);
 const textOK = (v, max) => typeof v === 'string' && v.trim().length >= 3 && v.length <= max;
+// The weapon an attack skill uses: a class (bow, spear, daggers, scythe, axe, sword, hammer), 'melee' for any melee
+// weapon (Strength attacks), or null (not an attack, or a pet attack).
+const ATTACK_KIND = { 'Bow attack': 'bow', 'Spear attack': 'spear', 'Lead attack': 'daggers', 'Off-hand attack': 'daggers', 'Dual attack': 'daggers', 'Dagger attack': 'daggers', 'Scythe attack': 'scythe', 'Axe attack': 'axe', 'Sword attack': 'sword', 'Hammer attack': 'hammer', 'Melee attack': 'melee' };
+const RANGED_KINDS = new Set(['bow', 'spear']);
+const attackKind = n => { const k = by.get(n); return (k && ATTACK_KIND[k.t]) || null; };
+// Does an extra attack need a different weapon than the core's attacks (or the other extra)? Returns the reason or null.
+function weaponClash(core, list) {
+  const base = core.map(attackKind).filter(Boolean);
+  for (const n of list) {
+    const k = attackKind(n); if (!k) continue;
+    const others = base.concat(list.filter(q => q !== n).map(attackKind).filter(Boolean));
+    for (const o of others) {
+      if (o === k) continue;
+      const clash = (k === 'melee' || o === 'melee') ? (RANGED_KINDS.has(k) || RANGED_KINDS.has(o)) : true;
+      if (clash) return n + ' is a ' + k + ' attack, but the bar\'s other attacks use ' + (o === 'melee' ? 'a melee weapon' : o);
+    }
+  }
+  return null;
+}
 
 for (const x of ideas) {
   if (!x || typeof x.id !== 'string' || !/^[a-z0-9-]{3,60}$/.test(x.id)) { errs.push('bad or missing id (lowercase letters, digits, dashes): ' + JSON.stringify(x).slice(0, 80)); continue; }
@@ -81,6 +100,10 @@ for (const x of ideas) {
         if (core.includes(n)) E(x, n + ' is already in the core');
       }
       const sh = commShare(core.concat(list)); if (sh.n >= 5) E(x, 'core plus extra.' + s + ' is 5 skills of a community bar (' + sh.id + ')');
+      // E8: one weapon per bar. An extra attack for another weapon (a bow shot on a dagger bar, a spear attack on a bow
+      // bar, a melee attack beside bow or spear attacks) means swapping weapons mid-fight.
+      const ck = weaponClash(core, list);
+      if (ck) E(x, 'extra.' + s + ' ' + ck + '; pick an extra for the same weapon, or a non-attack skill');
     }
   }
   if (!Array.isArray(x.fill) || x.fill.length < 1 || x.fill.length > 4 || x.fill.some(f => !FN.has(f))) E(x, '"fill" must list 1-4 function names from the skill sheets (fn column); got ' + JSON.stringify(x.fill));
