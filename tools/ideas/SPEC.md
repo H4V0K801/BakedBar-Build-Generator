@@ -128,7 +128,8 @@ A run **passes** when:
 - the professions are kept,
 - every core skill is on the bar,
 - the app's rule check reports 0 errors,
-- the bar scores **7.0 or more** (the app's 0-10 score),
+- the bar scores **7.0 or more** on the first seed (the app's 0-10 score), and **6.5 or more** on the second. 6.5 is
+  where the app itself drops an idea bar and builds another, so a second-seed bar between 6.5 and 7 still shows in the app,
 - the bar shares no 5 skills with any community or pre-made bar.
 
 A test (one secondary) passes when both its runs pass, and an idea passes when all its tests pass. A failing idea is

@@ -9627,7 +9627,7 @@
   // while sound bars lose nothing.
   const RP_SPIRIT_KILL_RE = /destroy all nearby allies' spirits|all of your spirits die|target (touched )?allied spirit is destroyed/i;
   const RP_SPIRIT_ATK_RE = /spirit'?s attacks?|attacks by (that|this) spirit|struck by its attack|spirits deal .*? with attacks/i;
-  const RP_W = { condition: 0.35, conditionWeak: 0.6, conditionCap: 1.2, spiritKill: 1.0, spiritAtk: 0.3, weaponSpell: 0.35, enchant: 0.25, weaponNone: 0.9, weaponLow: 0.1, mainLine: 0.25, mainLineStep: 0.1, mainLineCap: 0.7, lines: 0.15, oneSkill12: 0.3, adrenaline: 0.45, adrenCharge: 0.4, adrenDead: 0.5 };
+  const RP_W = { condition: 0.35, conditionWeak: 0.6, conditionCap: 1.2, spiritKill: 1.0, spiritAtk: 0.3, weaponSpell: 0.35, enchant: 0.25, weaponNone: 0.9, weaponLow: 0.1, mainLine: 0.25, mainLineStep: 0.1, mainLineCap: 0.7, lines: 0.15, oneSkill12: 0.3, adrenaline: 0.45, adrenCharge: 0.4, adrenDead: 0.5, silence: 0.35 };
   const RP_WEAPON_MIN = 9;
   function rpInfo(s) {
     if (s._rp) return s._rp;
@@ -9731,6 +9731,18 @@
         if (users.length === 1 && !users[0].e) add('oneSkill12', RP_W.oneSkill12 + 0.1 * (v - 10), a + ' ' + v + ' for one skill (' + users[0].n + ')', [users[0].n]);
       }
     }
+    // rule 5: no spells under a silence. Vow of Silence ("you cannot cast Spells") and Shroud of Silence ("all of your
+    // spells are disabled for 15 seconds") leave room for about 2 spells cast between uses (a Dervish's own enchantments
+    // are Enchantment Spells too); more than that sit dead most of the fight.
+    {
+      const sil = bar.find(s => s.n === 'Vow of Silence' || s.n === 'Shroud of Silence');
+      if (sil) {
+        const must = new Set([].concat(m.mustSkills || [], m.lockedNames || [], m.mustElite ? [m.mustElite] : []));
+        const sp = bar.filter(s => s !== sil && /spell/i.test(s.t || ''));
+        const over = sp.length - 2, blame = sp.filter(s => !must.has(s.n)).map(s => s.n);
+        if (over > 0) add('silence', RP_W.silence * over, sp.length + ' spells on a ' + sil.n + ' bar, which can\'t cast them while it lasts', blame);
+      }
+    }
     // rules 12, 14, 16: adrenaline
     {
       const adr = bar.filter(s => s.ad > 0);
@@ -9754,7 +9766,7 @@
     bar = (bar || []).filter(Boolean);
     if (!m || !bar.length) return { blame, want };
     const attrs = (m.attrs && m.attrs.length) ? m.attrs : solveAttributes(m, bar);
-    for (const p of rulePenalties(m, bar, ts, attrs)) if (p.key === 'spiritKill' || p.key === 'adrenaline' || p.key === 'adrenCharge' || p.key === 'oneSkill12') p.skills.forEach(n => blame.add(n));
+    for (const p of rulePenalties(m, bar, ts, attrs)) if (p.key === 'spiritKill' || p.key === 'adrenaline' || p.key === 'adrenCharge' || p.key === 'oneSkill12' || p.key === 'silence') p.skills.forEach(n => blame.add(n));
     const inf = bar.map(rpInfo), preds = [];
     if (inf.some(x => x.perSpiritHit) && inf.reduce((a, x) => a + x.spiritAtk, 0) < 3) preds.push(s => rpInfo(s).spiritAtk > 0);
     if (inf.some(x => x.perWeaponSpell) && inf.filter(x => x.weaponSpell).length < 2) preds.push(s => rpInfo(s).weaponSpell);

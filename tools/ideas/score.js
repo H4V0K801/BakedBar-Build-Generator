@@ -8,8 +8,9 @@
    It tests the first secondary in "with" plus one more (two picks for "any"); --all tests every listed secondary.
    Each secondary is built with 2 seeds (from the idea id and secondary; --seeds N for 1 to 4), because one seed can
    pass an idea that builds a weak bar on another Generate in the app. A run passes when: the professions are kept,
-   every core skill is on the bar, the rule check has 0 errors, the bar scores 7.0 or more, and the bar shares no 5
-   skills with a community or pre-made bar. A test (one secondary) passes when all its runs pass; an idea passes when
+   every core skill is on the bar, the rule check has 0 errors, the bar scores 7.0 or more on the first seed (6.5 or
+   more on the others: the app's own drop line, under which the app throws the idea away and builds another bar), and
+   the bar shares no 5 skills with a community or pre-made bar. A test (one secondary) passes when all its runs pass; an idea passes when
    all its tests pass. Exit code 1 when any idea fails. */
 'use strict';
 const fs = require('fs'), path = require('path');
@@ -25,7 +26,7 @@ const si = args.indexOf('--seeds'), SEEDS = si >= 0 ? Math.max(1, Math.min(4, pa
 const files = args.filter((a, i) => !a.startsWith('--') && !(oi >= 0 && i === oi + 1) && !(si >= 0 && i === si + 1));
 if (!files.length) { console.log('usage: node score.js [--all] [--seeds N] [--out report.json] <file.json> [...]'); process.exit(2); }
 const { ideas } = C.readIdeaFiles(files);
-const MIN_SCORE = 7.0;
+const MIN_SCORE = 7.0, MIN_SCORE_MORE = 6.5; // first seed / later seeds (6.5 is where the app drops an idea bar)
 const hash = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; };
 const settings = pets => ({ secMod: true, heroLimits: false, pets: !!pets, insignias: 'classic', minimums: { healers: 0, protectors: 0, condRemoval: 0, res: 0, minionMasters: 0 }, pools: { random: true }, avoidBars: [] });
 // Seed k of a secondary: hash(id|sec) for the first (the old single-seed test), hash(id|sec|2), hash(id|sec|3)... after.
@@ -45,7 +46,8 @@ function runOne(x, sec, slot, core, extra, pets, k) {
   if (m.primary !== x.p || m.secondary !== sec) why.push('professions changed to ' + m.primary + '/' + m.secondary);
   if (missing.length) why.push('core skills dropped: ' + missing.join(', '));
   if (rules.length) why.push('rule check: ' + rules.join(' | '));
-  if (!(m.score >= MIN_SCORE)) why.push('score ' + m.score + ' (needs ' + MIN_SCORE + ')');
+  const need = k ? MIN_SCORE_MORE : MIN_SCORE;
+  if (!(m.score >= need)) why.push('score ' + m.score + ' (needs ' + need + ')');
   if (sh.n >= 5) why.push('shares ' + sh.n + ' skills with community bar ' + sh.id);
   return { seed, pass: !why.length, score: m.score, role: m.role, roleMatches: m.role === x.role, mainLine: (m.attrs && m.attrs[0] && m.attrs[0][0]) || null, bar: names, attrs: m.attrs, extraMissing, communityShare: sh.n, why };
 }
