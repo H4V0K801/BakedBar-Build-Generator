@@ -1289,7 +1289,7 @@
     if (chargesUpkeep(s) && netRegenPips(m, bar.concat([s])) < 0) return false; // v31: never below 0 pips
     const attrs = new Set(bar.map(x => x.realAttr).filter(a => a && !gripLine(m, a))); if (s.realAttr && !gripLine(m, s.realAttr)) attrs.add(s.realAttr);
     if (attrs.size > 4) return false;
-    if (isChainy(s) && chainInfo(bar.concat([s]), true).depth >= 3) return false;
+    if (isChainy(s) && chainInfo(bar.concat([s]), true).depth >= (ideaPinsChainy(m) ? 5 : 3)) return false; // A14: an idea whose core is a chain may complete it
     // v420.69.34: do not open a new attribute line just for a weakly-scaling utility
     // (prefer no-attribute Resurrect over Flesh of My Flesh). A weak res may still
     // open a line if this member has no no-attribute / already-funded res.
@@ -1447,8 +1447,60 @@
     return bar.some(s => s !== out && s.anchor) || !bar.some(s => s !== out && needsPet(s));
   }
   function isBuildLocked(m) { return !!(m && m.buildLocked); }
+  // A14: on an idea bar the idea's core and the chosen secondary's add-ons (mustSkills, mustElite) are pinned like
+  // locks for as long as the bar carries the idea (ideaCheck clears _idea when it drops one). Before this, only user
+  // locks (_locks) counted as locked, so mutation, crossover and the repair passes could swap core skills out and the
+  // GA only paid a small penalty for it.
+  function isIdeaPin(m, s) { return !!(m && m._idea && s && (s.n === m.mustElite || (m.mustSkills && m.mustSkills.includes(s.n)))); }
+  function ideaPinNames(m) { return (m && m._idea) ? [...new Set([m.mustElite].concat(m.mustSkills || []).filter(Boolean))] : []; }
+  // An idea whose core has a skill that must follow another (an off-hand after a lead, a payoff on a knocked-down foe)
+  // needs the rest of its chain: legalAdd's chain-depth limit (2 steps) is raised for it, or the search could never add
+  // the lead attack that starts a core chain of 3 or 4 (ass-12-013: lead, Entangling Asp, Falling Spider, Horns of the Ox).
+  const PIN_CHAINY = new Map();
+  function ideaPinsChainy(m) {
+    if (!m || !m._idea || !m.mustSkills || !m.mustSkills.length) return false;
+    const key = m.mustSkills.join('|');
+    let v = PIN_CHAINY.get(key);
+    if (v === undefined) { v = m.mustSkills.some(n => { const k = DB && DB.all.find(q => q.n === n); return !!(k && k.hard && k.hard.length); }); if (PIN_CHAINY.size > 5000) PIN_CHAINY.clear(); PIN_CHAINY.set(key, v); }
+    return v;
+  }
+  // Names a pass must not swap out: user locks plus the idea's pins.
+  function lockNameSet(m) { return new Set(((m && m._locks) || []).map(s => s && s.n).filter(Boolean).concat(ideaPinNames(m))); }
+  // Put back any pinned idea skill the bar lost: the idea's elite takes the bar's other elite's slot; another skill
+  // takes an empty slot, else the weakest slot that is neither locked nor pinned (one on a line the pins don't use first).
+  function restoreIdeaPins(m, bar, plan, allegiance) {
+    const pins = ideaPinNames(m);
+    if (!pins.length || !bar) return bar;
+    const missing = pins.filter(n => !bar.some(s => s && s.n === n));
+    if (!missing.length) return bar;
+    const out = bar.slice(); while (out.length < 8) out.push(null);
+    const lockN = new Set(((plan && plan.placed) || []).map(p => p.s.n).concat(((m && m._locks) || []).map(s => s && s.n)));
+    const pinSk = pins.map(n => out.find(s => s && s.n === n) || findNamedSkill(n, m, allegiance)).filter(Boolean);
+    const pinLines = new Set(pinSk.map(s => s.realAttr).filter(Boolean));
+    const open = j => !out[j] || (!lockN.has(out[j].n) && !isIdeaPin(m, out[j]));
+    for (const n of missing) {
+      const s = pinSk.find(k => k.n === n);
+      if (!s) continue;
+      let at = s.e ? out.findIndex((x, j) => x && x.e && open(j)) : -1;
+      if (at < 0) at = out.findIndex(x => !x);
+      if (at < 0) {
+        let bv = Infinity;
+        for (let j = 0; j < out.length; j++) {
+          const x = out[j];
+          if (!x || x.e || !open(j)) continue;
+          const v = (x.pow || 0) + (x.realAttr && pinLines.has(x.realAttr) ? 1 : 0);
+          if (v < bv) { bv = v; at = j; }
+        }
+      }
+      if (at < 0) continue;
+      if (s.e) for (let j = 0; j < out.length; j++) if (j !== at && out[j] && out[j].e && open(j)) out[j] = null;
+      out[at] = s;
+    }
+    return out;
+  }
   function isLocked(m, s) {
     if (!s) return false;
+    if (isIdeaPin(m, s)) return true;
     const locks = m && (m._locks || []);
     if (!locks.length) return false;
     return locks.some(l => l === s || l.n === s.n || (l.skill && l.skill.n === s.n));
@@ -6139,6 +6191,7 @@
     // [req 2] identity / need skills go in BEFORE the random elite, so an elite must-skill (Signet of Spirits on a
     // spirits need) is built into the GA bar instead of being planted over a finished bar after the GA.
     for (const name of (m && m.mustSkills) || []) placeNamedSkill(m, bar, name, allegiance, P, !bar.some(s => s && s.e));
+    if (m && m._idea && m._ideaFill && m._ideaFill.length && R() < IDEA_FILL_SEED) for (let k = 0; k < m._ideaFill.length; k++) fillTry(m, bar, R, allegiance, null, true); // A13
     if (!bar.some(s => s && s.e)) {
       const s = pickLegalWeighted(P, m, bar.filter(Boolean), allegiance, R, 'elite');
       const slot = bar.findIndex(x => !x);
@@ -6149,12 +6202,12 @@
       const rest = bar.filter(Boolean);
       bar[i] = pickLegalWeighted(P, m, rest, allegiance, R, 'nonelite') || P.find(s => !s.e && !rest.some(x => x && x.n === s.n)) || rest[0] || null;
     }
-    return reseatLockPlan(bar, plan);
+    return reseatLockPlan(restoreIdeaPins(m, bar, plan, allegiance), plan); // A14: every first-generation bar carries the idea's pins
   }
   function legalizeBar(m, bar, plan, allegiance, R, getPool) {
     R = R || Math.random;
     let next = reseatLockPlan((bar || []).slice(), plan);
-    const seen = new Set(), lockNames = new Set(((plan && plan.placed) || []).map(p => p.s.n));
+    const seen = new Set(), lockNames = new Set(((plan && plan.placed) || []).map(p => p.s.n).concat(ideaPinNames(m))); // A14: idea pins are kept like locks
     const allowed = new Set([m.primary, m.secondary, 'Common']);
     for (let i = 0; i < next.length; i++) {
       const s = next[i];
@@ -6178,6 +6231,7 @@
         if (!lockNames.has(x.s.n)) next[x.i] = null;
       }
     }
+    next = restoreIdeaPins(m, next, plan, allegiance); // A14: crossover, mutation and repairs never lose the idea's pins
     if (next.length >= 8 && next.every(Boolean) && next.filter(s => s.e).length <= 1 && next.filter(s => s && s.v).length <= MAX_PVE) {
       return next;
     }
@@ -6258,6 +6312,7 @@
       const want = m.requestedRole;
       if (want && ROLE_FLOOR[want] && !roleFloorOK(m.bar, want)) pen += 16;
       if (m.mustElite && !(m.bar || []).some(s => s && s.n === m.mustElite)) pen += 18;
+      if (m._idea && m._ideaFill && !m._frozen) pen += IDEA_FILL_PEN * ideaFillShort(m, m.bar || []).length; // A13: search-only
       if (m.mustSkills && m.mustSkills.length) {
         const missing = m.mustSkills.filter(n => !(m.bar || []).some(s => s && s.n === n)).length;
         pen += 6 * missing;
@@ -6392,7 +6447,7 @@
     let dirty = false;
     for (let i = 0; i < out.bar.length; i++) {
       const s = out.bar[i];
-      if (s && lockNames.has(s.n)) continue;
+      if (s && (lockNames.has(s.n) || isIdeaPin(out, s))) continue; // A14: idea pins never mutate away
       if (R() > GA.mutateSkill) continue;
       const rest = out.bar.filter((_, j) => j !== i);
       const pick = pickLegalWeighted(P, out, rest, allegiance, R, s && s.e ? 'elite' : 'nonelite');
@@ -6414,6 +6469,8 @@
       const used = [...(barUsedAttrs(out, out.bar) || [])].filter(a => priAttrs.has(a));
       if (used.length) { out.preferredMainAttr = used[Math.floor(R() * used.length)]; out._gaPref = true; }
     }
+    // A13: now and then, a free slot goes to a skill for an idea fill hint the bar misses
+    if (out._idea && out._ideaFill && out._ideaFill.length && R() < IDEA_FILL_MUT && fillTry(out, out.bar, R, allegiance, lockNames, false)) dirty = true;
     if (dirty) out.bar = legalizeBar(out, out.bar, plan, allegiance, R, getPool);
     if (dirty || !out.role) out.role = barRole(out.bar);
     return out;
@@ -6584,7 +6641,7 @@
         const names = new Set(ba.map((s, j) => (j >= start && j < start + len) ? null : s && s.n).filter(Boolean));
         for (let k = start; k < Math.min(8, start + len); k++) {
           const s = other.bar[k];
-          if (s && !names.has(s.n) && (s.p === 'Common' || s.p === child[i].primary || s.p === child[i].secondary)) {
+          if (s && !names.has(s.n) && (s.p === 'Common' || s.p === child[i].primary || s.p === child[i].secondary) && !isIdeaPin(child[i], ba[k])) { // A14: a pin keeps its slot
             ba[k] = s; names.add(s.n); changed = true;
           }
         }
@@ -6606,7 +6663,7 @@
         const m = members[i];
         const P = (getPool || getDefaultPool)(m, allegiance).filter(s => isHardRes(s) && !s.e && (!s.v || pveAllowed(m)));
         if (!P.length) continue;
-        const lock = new Set((m._locks || []).map(s => s.n));
+        const lock = lockNameSet(m);
         const slot = m.bar.map((s, j) => j).reverse().find(j => m.bar[j] && !m.bar[j].e && !lock.has(m.bar[j].n) && !isHardRes(m.bar[j]));
         if (slot == null) continue;
         const rest = m.bar.filter((_, j) => j !== slot);
@@ -6631,7 +6688,7 @@
           const m = members[i];
           const P = (getPool || getDefaultPool)(m, allegiance).filter(s => !s.e && typeof isRealAllyHeal === 'function' && isRealAllyHeal(s) && (!s.v || pveAllowed(m)));
           if (!P.length) continue;
-          const lock = new Set((m._locks || []).map(s => s.n));
+          const lock = lockNameSet(m);
           let added = 0;
           for (let k = 0; k < 3 && !roleFloorOK(m.bar, 'healer'); k++) {
             const slot = (m.bar || []).findIndex(s => s && !s.e && !lock.has(s.n) && !isRealAllyHeal(s));
@@ -6839,7 +6896,7 @@
   }
   function stripRoleSkills(m, role, allegiance, getPool) {
     const pred = role === 'healer' ? isRealAllyHeal : role === 'protector' ? isRealAllyProt : (s => roleSkillOK(role, s));
-    const lock = new Set((m._locks || []).map(s => s.n));
+    const lock = lockNameSet(m);
     const P = (getPool || getDefaultPool)(m, allegiance).filter(s => s && !s.e && !pred(s) && (!s.v || pveAllowed(m)));
     for (let k = 0; k < 6 && roleFloorOK(m.bar || [], role); k++) {
       const slot = (m.bar || []).map((s, j) => j).reverse().find(j => m.bar[j] && pred(m.bar[j]) && !lock.has(m.bar[j].n) && !m.bar[j].e);
@@ -6909,7 +6966,7 @@
         // Drop surplus accidental MMs by clearing the minion role so they are not labelled MM.
         if (x.m.role === 'minion' && x.m.requestedRole !== 'minion') x.m.role = barRole(x.m.bar || []) === 'minion' ? 'caster' : barRole(x.m.bar || []);
         // Replace minion-making skills so isMinionMaster is no longer true.
-        const lock = new Set((x.m._locks || []).map(s => s.n));
+        const lock = lockNameSet(x.m);
         (x.m.bar || []).forEach((s, j) => {
           if (!s || lock.has(s.n) || s.e) return;
           if (isMinionMaking(s) || isMinionUpkeep(s)) x.m.bar[j] = null;
@@ -7098,7 +7155,8 @@
     const rank = i => { const m = members[i], j = job(m), back = j === 'healer' || j === 'protector';
       return back ? (m.primary === 'Monk' ? (askedSeat(m) ? 0 : 1) : 2) : (m.mustElite === UA ? 0 : (!j && m.primary === 'Monk' ? 3 : 9)); };
     const chosen = idx.filter(i => rank(i) < 9).sort((a, b) => rank(a) - rank(b) || b - a).slice(0, want);
-    chosen.forEach(i => { const m = members[i]; m._forceUA = true; m.mustElite = UA; });
+    chosen.forEach(i => { const m = members[i]; m._forceUA = true; m.mustElite = UA;
+      if (m._idea) { m._idea = null; m._ideaFill = null; m.mustSkills = []; m.forcedBar = []; } }); // A14: a forced UA replaces the idea's elite, so that seat drops its idea (its pins would fight UA)
     const tn = (settings && settings.teamNeeds) || {};
     return chosen.length < want ? ['Force UA on Backline: only ' + chosen.length + ' of ' + want + ' backline heroes can carry Unyielding Aura (it needs a Monk Healer / Protector hero' + ((tn.healers | 0) > 0 && (tn.protectors | 0) > 0 ? '; your exact Healer and Protector counts leave no room for another backline hero' : '') + '; a hero with another locked elite is left alone).'] : [];
   }
@@ -7454,6 +7512,18 @@
     // v420.69.42 build ideas, safety net: an idea bar that lost part of its core is a normal bar (no idea label). One
     // that scores under 6.5 or breaks the rule check is dropped: its core stops being must-have, and generateParty
     // builds the party again with that slot left to the normal search.
+    trackPass('ideaFill', () => meetIdeaFill(members, plans, allegiance, frozen, rerollOnly, settings)); // A13
+    // A14: last word for idea pins before the idea check. Put back any core skill or add-on a pass above replaced
+    // (expected: none, since the GA and the passes keep them), so the idea is judged with its whole core.
+    trackPass('ideaPins', () => {
+      members.forEach((m, i) => {
+        if (!m || !m._idea || m._frozen || isBuildLocked(m) || (rerollOnly != null && i !== rerollOnly)) return;
+        const nb = restoreIdeaPins(m, m.bar || [], plans[i], allegiance);
+        if (nb === m.bar) return;
+        m.bar = legalizeBar(m, nb, plans[i], allegiance, R, getPool);
+        try { finalize(m, allegiance, settings); } catch (e) { /* keep the restored bar */ }
+      });
+    });
     const ideaRetry = [];
     trackPass('ideaCheck', () => {
       members.forEach((m, i) => {
@@ -8424,12 +8494,12 @@
       const extra = {};
       for (const [sec, list] of Object.entries(x.extra || {})) {
         const l = (Array.isArray(list) ? list : []).map(n => byName.get(n)).filter(k => ok(k) && !k.e && k.p === sec && !core.includes(k));
-        if (l.length && secs.includes(sec)) extra[sec] = l.slice(0, 2).map(k => ({ n: k.n, grip: k.realAttr === PRIMARY[sec] }));
+        if (l.length && secs.includes(sec)) extra[sec] = l.slice(0, 2).map(k => ({ n: k.n, grip: k.realAttr === PRIMARY[sec], pet: !!k.pet }));
       }
       const kinds = [...new Set(core.map(attackKind).filter(Boolean))];
       const I = { id: String(x.id), p: x.p, role: ROLES.includes(x.role) ? x.role : null, name: String(x.name || '').slice(0, 60), why: String(x.why || '').slice(0, 260), play: String(x.play || '').slice(0, 260),
         core: core.map(k => k.n), elite: core.find(k => k.e).n, lines: core.map(k => k.realAttr).filter(Boolean), X, any: !X && any, secs, line: x.line || null,
-        fill: (Array.isArray(x.fill) ? x.fill : []).slice(0, 4), extra, grip: core.some(k => k.p !== x.p && k.p !== 'Common' && k.realAttr === PRIMARY[k.p]), kind: kinds.length === 1 ? kinds[0] : null };
+        fill: (Array.isArray(x.fill) ? x.fill : []).slice(0, 4), extra, grip: core.some(k => k.p !== x.p && k.p !== 'Common' && k.realAttr === PRIMARY[k.p]), pet: core.some(k => k.pet), kind: kinds.length === 1 ? kinds[0] : null };
       if (!I.role) continue;
       byId.set(I.id, I); let a = byP.get(I.p); if (!a) byP.set(I.p, a = []); a.push(I);
     }
@@ -8444,6 +8514,112 @@
     return IDEAS.n;
   }
   const ideasLoaded = () => (IDEAS ? IDEAS.n : 0);
+  // A13: an idea's fill hints (function tags the rest of the bar should cover, e.g. e_gain_self for an energy skill)
+  // are met when a legal skill for the tag fits the bar's lines: it needs no attribute, or uses the grip's free line or
+  // a line the bar already uses (preferred), or opens a third line at most. Before, a hint only added a small draw
+  // weight, and the search draws 8 random skills at a time, so a rare tag (an energy skill) seldom came up at all.
+  // Now the search pays a cost for each hint it could meet and doesn't (fitness), seeds half of its first bars with
+  // them, mutates a free slot toward a missing one now and then, and a last pass after the search swaps one in when
+  // the bar loses little for it.
+  const IDEA_FILL_PEN = 0.6, IDEA_FILL_MUT = 0.3, IDEA_FILL_SEED = 0.5, IDEA_FILL_TOL = 0.4;
+  const FILL_MEMO = new Map();
+  const fillHas = (bar, tag) => bar.some(s => s && s.tg && s.tg.fn.includes(tag));
+  // non-elite pool skills with the tag, per profession pair and pool settings
+  function fillCands(m, tag) {
+    const k = [m.primary, m.secondary, m.secMod || '', m.pets ? 1 : 0, m._heroAI && !m.leader ? 1 : 0, m.allowPveOnly ? 1 : 0, m.leader ? 1 : 0, DB ? DB.all.length : 0, tag].join('|');
+    let c = FILL_MEMO.get(k);
+    if (!c) { c = pool(m).filter(s => !s.e && s.tg && s.tg.fn.includes(tag)); if (FILL_MEMO.size > 2000) FILL_MEMO.clear(); FILL_MEMO.set(k, c); }
+    return c;
+  }
+  // 2: no attribute, the grip line or a line `bar` already uses; 1: opens a third line; 0: doesn't fit
+  function fillFit(m, bar, s) {
+    if (!s.realAttr || gripLine(m, s.realAttr)) return 2;
+    const lines = new Set();
+    for (const x of bar) if (x && x.realAttr && !gripLine(m, x.realAttr)) lines.add(x.realAttr);
+    return lines.has(s.realAttr) ? 2 : (lines.size < 3 ? 1 : 0);
+  }
+  // The idea's fill hints the bar misses though a skill for them would fit.
+  function ideaFillShort(m, bar) {
+    if (!m || !m._idea || !m._ideaFill || !m._ideaFill.length || !bar) return [];
+    const out = [];
+    for (const tag of m._ideaFill) if (!fillHas(bar, tag) && fillCands(m, tag).some(s => fillFit(m, bar, s) > 0)) out.push(tag);
+    return out;
+  }
+  // Slots a fill swap may take: not locked, not an idea pin, not the elite, not the only skill meeting another hint.
+  function fillFreeSlots(m, bar, lockN, tag) {
+    const out = [];
+    for (let j = 0; j < bar.length; j++) {
+      const x = bar[j];
+      if (!x || x.e || (lockN && lockN.has(x.n)) || isIdeaPin(m, x)) continue;
+      if (m._ideaFill.some(t => t !== tag && x.tg && x.tg.fn.includes(t) && !bar.some((y, q) => q !== j && y && y.tg && y.tg.fn.includes(t)))) continue;
+      out.push(j);
+    }
+    return out;
+  }
+  // A legal skill for a missing hint that fits the bar's lines, put into a free slot (empty slots first). With
+  // emptyOnly, only empty slots are used (first-generation bars). Returns true when the bar changed.
+  function fillTry(m, bar, R, allegiance, lockN, emptyOnly) {
+    const short = ideaFillShort(m, bar.filter(Boolean));
+    if (!short.length) return false;
+    const tag = short[(R() * short.length) | 0];
+    const C = fillCands(m, tag);
+    const empty = bar.map((x, j) => j).filter(j => !bar[j]);
+    const free = empty.length ? empty : (emptyOnly ? [] : fillFreeSlots(m, bar, lockN, tag));
+    if (!free.length || !C.length) return false;
+    let best = null, bv = 0;
+    for (let t = 0, found = 0; t < 16 && found < 4; t++) {
+      const j = free[(R() * free.length) | 0], s = C[(R() * C.length) | 0];
+      if (bar.some(x => x && x.n === s.n)) continue;
+      const rest = bar.filter((x, q) => x && q !== j);
+      const f = fillFit(m, rest, s);
+      if (!f || !legalAdd(m, rest, s, allegiance)) continue;
+      found++;
+      const v = f + R() * 0.5;
+      if (v > bv) { bv = v; best = [j, s]; }
+    }
+    if (!best) return false;
+    bar[best[0]] = best[1];
+    return true;
+  }
+  // After the search: for each hint the bar still misses, try the best fitting legal skill in its weaker free slots and
+  // keep the swap when the bar loses at most IDEA_FILL_TOL (0-10 scale), stays at the idea pass mark, its rule check
+  // gets no worse, a healer or protector keeps its role, and no met team need is lost.
+  function meetIdeaFill(members, plans, allegiance, frozen, only, settings) {
+    const needsMet = () => (settings && settings.teamNeeds && typeof teamNeedsCoverage === 'function') ? ((teamNeedsCoverage(members, settings.teamNeeds) || {}).items || []).filter(it => it.need > 0 && it.have >= it.need).length : 0;
+    members.forEach((m, i) => {
+      if (!m || !m._idea || m._frozen || isBuildLocked(m) || (frozen && frozen.has(i)) || (only != null && i !== only) || !m.bar || m.bar.length !== 8) return;
+      const short = ideaFillShort(m, m.bar);
+      if (!short.length) return;
+      const ts = teamState(members, i), size = members.length, bare = Object.assign({}, m, { attrs: [] });
+      const val = b => { const ev = evaluateBar(bare, b, ts, size); return { v: mapBarScoreLinear(ev.score + searchAdj(ev, b, m)), lin: mapBarScoreLinear(ev.score) }; };
+      const lockN = new Set(((plans && plans[i] && plans[i].placed) || []).map(p => p.s.n).concat((m._locks || []).map(s => s && s.n)));
+      let bar = m.bar.slice(), cur = val(bar), changed = false;
+      const err0 = ruleErrN(m, bar, i), n0 = needsMet();
+      for (const tag of short) {
+        if (fillHas(bar, tag)) continue;
+        const slots = fillFreeSlots(m, bar, lockN, tag).sort((a, b) => (bar[a].pow || 0) - (bar[b].pow || 0)).slice(0, 4);
+        const C = fillCands(m, tag).filter(s => !bar.some(x => x.n === s.n)).map(s => [s, fillFit(m, bar, s)]).filter(c => c[1] > 0)
+          .sort((a, b) => (b[1] - a[1]) || ((b[0].pow || 0) - (a[0].pow || 0))).slice(0, 8).map(c => c[0]);
+        let best = null;
+        for (const j of slots) {
+          const rest = bar.filter((_, q) => q !== j);
+          for (const s of C) {
+            if (!fillFit(m, rest, s) || !legalAdd(m, rest, s, allegiance)) continue;
+            const nb = bar.slice(); nb[j] = s;
+            const e = val(nb);
+            if (!best || e.v > best.e.v) best = { nb, e };
+          }
+        }
+        if (!best || best.e.v < cur.v - IDEA_FILL_TOL || (best.e.lin < IDEA_MIN && cur.lin >= IDEA_MIN)) continue;
+        if ((m.role === 'healer' || m.role === 'protector') && !roleFloorOK(best.nb, m.role)) continue;
+        if (ruleErrN(m, best.nb, i) > err0) continue;
+        const keep = m.bar; m.bar = best.nb;
+        if (needsMet() < n0) { m.bar = keep; continue; }
+        m.bar = keep; bar = best.nb; cur = best.e; changed = true;
+      }
+      if (changed) { m.bar = bar; try { finalize(m, allegiance, settings); } catch (e) { /* keep the swap */ } }
+    });
+  }
   // The slot score.js (tools/ideas) tests an idea with, the same way applyIdeas sets up a slot in the app.
   function ideaSlot(x, sec) {
     const core = (x.core || []).slice(), elite = core.find(n => { const k = DB && DB.all.find(q => q.n === n); return k && k.e; }) || null;
@@ -8456,9 +8632,12 @@
   // (only ideas that suit it); a Random secondary is chosen from the idea's list, best first. A slot with no role
   // takes the idea's role; healer, protector and minion ideas only fill slots that ask for them. A user's main line
   // is kept (only ideas built in it). Ideas whose core already sat whole in a recently shown bar are drawn much less.
+  // T2: with Ranger pets off (the default) an idea whose core uses pet skills is skipped and pet add-ons are left off,
+  // the way a grip-line idea is skipped with the grip off: pet skills are only drawn with pets on (pool), so the bar
+  // could not get Charm Animal or Comfort Animal, and the user asked for no pet skills.
   function applyIdeas(spec, settings, R, rerollOnly, prev, opts) {
     if (!IDEAS || !IDEAS.n || !Array.isArray(spec) || (settings && settings.ideas === false)) return spec;
-    const skip = opts && opts._noIdea, gripOn = !(settings && settings.secMod === false);
+    const skip = opts && opts._noIdea, gripOn = !(settings && settings.secMod === false), petsOn = !!(settings && settings.pets);
     const shown = ((settings && Array.isArray(settings.avoidBars)) ? settings.avoidBars : []).slice(-300).filter(Array.isArray).map(b => new Set(b));
     const timesShown = I => { let c = 0; for (const b of shown) if (b.has(I.elite) && I.core.every(n => b.has(n))) c++; return c; };
     const prevM = rerollOnly != null && prev && prev.members ? prev.members[rerollOnly] : null;
@@ -8483,7 +8662,7 @@
       for (const I of list) {
         if (want ? I.role !== want : !IDEA_FREE_ROLES.has(I.role)) continue;
         if (kind && I.kind && I.kind !== kind) continue;
-        if ((prevM && prevM._idea === I.id) || usedElites.has(I.elite) || (I.grip && !gripOn)) continue;
+        if ((prevM && prevM._idea === I.id) || usedElites.has(I.elite) || (I.grip && !gripOn) || (I.pet && !petsOn)) continue; // T2: pet skills only with Ranger pets on
         if (secFixed && (x.secondary === 'None' ? !!I.X : !I.secs.includes(x.secondary))) continue;
         if (userLine && I.line !== userLine && !I.lines.includes(userLine)) continue;
         let w = 1 / (1 + 4 * timesShown(I));
@@ -8495,7 +8674,7 @@
       let sec = x.secondary;
       if (!secFixed) sec = I.X || (I.any && sec && sec !== RANDOM && sec !== 'None' && sec !== x.primary ? sec : pickW(I.secs.map((q, k) => [q, 1 / (1 + 0.5 * k)])));
       if (!sec || sec === x.primary) return x;
-      const extra = (I.extra[sec] || []).filter(e => gripOn || !e.grip).map(e => e.n);
+      const extra = (I.extra[sec] || []).filter(e => (gripOn || !e.grip) && (petsOn || !e.pet)).map(e => e.n);
       usedElites.add(I.elite);
       const y = Object.assign({}, x, { secondary: sec, mustSkills: I.core.concat(extra), forcedBar: [], mustElite: I.elite, _idea: I.id, _ideaFill: I.fill.slice(), _secUnlocked: false });
       if (!userLine) { y.preferred = I.line; y.prefSource = 'idea'; y._userPref = false; }

@@ -78,7 +78,7 @@ One JSON object per file:
 | `line` | The main attribute line (gets the most points). An attribute of `p`, or of the secondary when the core uses the secondary's skills. Never a secondary profession's own attribute (see section 6). |
 | `with` | The secondaries this idea works with, **best first**, or `["any"]` when the core works with every secondary. If the core uses any skill of another profession (including a secondary elite), `with` must be exactly that one profession, e.g. `["Elementalist"]`. |
 | `extra` | Optional. Per secondary in `with`: 1-2 non-elite skills of that secondary that suit this idea, e.g. `{ "Monk": ["Mending Touch"] }`. The generator adds them when it builds the idea with that secondary. |
-| `fill` | 1-4 function names the rest of the bar should cover (energy, self heal, snare...). Use names from the `functions` column of the skill sheets (list in section 9). |
+| `fill` | 1-4 function names the rest of the bar should cover (energy, self heal, snare...). Use names from the `functions` column of the skill sheets (list in section 9). The generator puts a skill for each one on the bar when a legal skill for it fits the bar's lines (no attribute, the grip line, a line the bar already uses, or a third line at most) and costs the bar little, so list only what the idea really needs. |
 | `why` | Why the core works together, up to 220 characters. |
 | `play` | How to play it in one or two sentences, up to 220 characters. Shown in the app's play guide. |
 
@@ -113,15 +113,28 @@ For every idea, the real app generator builds a bar around it: the idea's primar
 role, the core plus that secondary's `extra` as must-have skills, and `line` as the preferred line. It tests the
 first secondary in `with` plus one more (two random picks for `["any"]`); `--all` tests every listed secondary.
 
-A test **passes** when:
+Each secondary is built **twice, with two seeds** (from the idea's id and the secondary: `id|sec` and `id|sec|2`).
+The app draws a new seed on every Generate, so an idea that passes on one seed can still build a weak bar there
+(mon-08-001 passed the one-seed test and built 6.3 in a review). `--seeds N` (1 to 4) changes the count; `--seeds 1`
+is the old one-seed test.
+
+**Ranger pets:** the app only uses pet skills (pet attacks, skills that act on your animal companion, Charm Animal,
+Comfort Animal) with its Ranger pets option on, and then it adds Charm Animal or Comfort Animal to a bar with pet
+skills by itself. With pets off the generator skips an idea whose core has pet skills and leaves pet `extra` skills
+off. So score.js tests an idea with pets on when its core or that secondary's `extra` has a pet skill, and with pets
+off otherwise. A pet idea doesn't need Comfort Animal in its core.
+
+A run **passes** when:
 - the professions are kept,
 - every core skill is on the bar,
 - the app's rule check reports 0 errors,
 - the bar scores **7.0 or more** (the app's 0-10 score),
 - the bar shares no 5 skills with any community or pre-made bar.
 
-An idea passes when all its tests pass. A failing idea is fixed or cut. If an idea only fails with one listed
-secondary, take that secondary out of `with`. In the app, the generator also never shows a bar that shares 5 or
+A test (one secondary) passes when both its runs pass, and an idea passes when all its tests pass. A failing idea is
+fixed or cut. If an idea only fails with one listed secondary, take that secondary out of `with`. The report lists
+both scores of each test (`scores`) and every run (`runs`); the summary counts `borderline` ideas, which pass but
+had a run under 7.5. In the app, the generator also never shows a bar that shares 5 or
 more skills with one of the last 1,000 bars it showed; that is handled by the app, not the library.
 
 ## 6. The grip and the secondary's own attribute
@@ -136,7 +149,7 @@ for free. So a W/Mo has Divine Favor 5 without spending a point, and skills in t
 - A core or `extra` skill in the secondary's own attribute is allowed and is a good use of the grip (e.g. Shield Bash, a Strength skill, on any /W). It doesn't count as one of the core's 2 lines.
 - `line` can never be the secondary's own attribute, because no points can go there.
 - A secondary elite in the secondary's own attribute is not allowed (it would sit at rank 5 forever).
-- When a user turns the grip off, the generator skips ideas that need a grip-line skill.
+- When a user turns the grip off, the generator skips ideas that need a grip-line skill. (Ideas with pet skills in the core are skipped the same way when Ranger pets are off; see section 5.)
 
 Splash packages are where grip-line skills shine: a package of 1-2 skills from a profession's own attribute (or
 any of its lines) that any primary can bring as that secondary.
@@ -214,7 +227,7 @@ mkdir -p /mnt/project-files/bakedbar-ideas/reports/
 node /tmp/bbideas/score.js --all --out /mnt/project-files/bakedbar-ideas/reports/Warrior-score.json /mnt/project-files/bakedbar-ideas/Warrior.json
 ```
 
-score.js takes about half a second per test, so `--all` on 250 ideas runs in roughly 5-10 minutes.
+score.js takes about half a second per run and builds 2 runs per secondary, so `--all` on 250 ideas runs in roughly 10-20 minutes.
 
 ## 11. Done means
 
