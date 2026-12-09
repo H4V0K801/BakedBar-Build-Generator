@@ -2324,9 +2324,12 @@
     const as = r => evaluateBar(Object.assign({}, m, { role: r }), bar, ts, size);
     let ev = as(asked), plays = asked;
     if (ROLE_FLOOR[asked] && !roleFloorOK(bar, asked)) {
-      let cands = ROLES.filter(r => roleFloorOK(bar, r) && !((r === 'healer' || r === 'protector') && m.primary !== 'Monk'));
+      const resv = r => (r === 'healer' || r === 'protector') && m.primary !== 'Monk';
+      let cands = ROLES.filter(r => roleFloorOK(bar, r) && !resv(r));
       if (!cands.length) cands = ROLES.filter(r => r !== asked);
-      cands.forEach(r => { const e = as(r); if (e.score > ev.score) { ev = e; plays = r; } });
+      // E19: Healer / Protector are Monk-only labels. A non-Monk healing or protection bar is still scored as one, but it
+      // is shown as Support (the fallback labelled a Dervish healing bar Healer).
+      cands.forEach(r => { const e = as(r); if (e.score > ev.score) { ev = e; plays = resv(r) ? 'support' : r; } });
     }
     m.rolePlays = null; m.roleAsked = null;
     if (plays !== asked) {
