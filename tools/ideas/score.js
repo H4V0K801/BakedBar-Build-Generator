@@ -27,6 +27,7 @@ const files = args.filter((a, i) => !a.startsWith('--') && !(oi >= 0 && i === oi
 if (!files.length) { console.log('usage: node score.js [--all] [--seeds N] [--out report.json] <file.json> [...]'); process.exit(2); }
 const { ideas } = C.readIdeaFiles(files);
 const MIN_SCORE = 7.0, MIN_SCORE_MORE = 6.5; // first seed / later seeds (6.5 is where the app drops an idea bar)
+const normRole = r => (r === 'melee' || r === 'ranged') ? 'physical' : (r === 'utility' ? 'support' : r);
 const hash = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; };
 const settings = pets => ({ secMod: true, heroLimits: false, pets: !!pets, insignias: 'classic', minimums: { healers: 0, protectors: 0, condRemoval: 0, res: 0, minionMasters: 0 }, pools: { random: true }, avoidBars: [] });
 // Seed k of a secondary: hash(id|sec) for the first (the old single-seed test), hash(id|sec|2), hash(id|sec|3)... after.
@@ -49,7 +50,7 @@ function runOne(x, sec, slot, core, extra, pets, k) {
   const need = k ? MIN_SCORE_MORE : MIN_SCORE;
   if (!(m.score >= need)) why.push('score ' + m.score + ' (needs ' + need + ')');
   if (sh.n >= 5) why.push('shares ' + sh.n + ' skills with community bar ' + sh.id);
-  return { seed, pass: !why.length, score: m.score, role: m.role, roleMatches: m.role === x.role, mainLine: (m.attrs && m.attrs[0] && m.attrs[0][0]) || null, bar: names, attrs: m.attrs, extraMissing, communityShare: sh.n, why };
+  return { seed, pass: !why.length, score: m.score, role: m.role, roleMatches: normRole(m.role) === normRole(x.role), mainLine: (m.attrs && m.attrs[0] && m.attrs[0][0]) || null, bar: names, attrs: m.attrs, extraMissing, communityShare: sh.n, why };
 }
 // One secondary: SEEDS runs, and the test passes only when every run passes. The test's own fields (score, bar, why...)
 // are the weakest run's: the first failing run, else the lowest score. `runs` keeps every run.
@@ -65,7 +66,10 @@ function testOne(x, sec) {
   const weak = runs.find(t => !t.pass) || runs.slice().sort((a, b) => (a.score || 0) - (b.score || 0))[0];
   const why = [];
   runs.forEach((t, k) => { for (const w of t.why || []) why.push((SEEDS > 1 ? 'seed ' + (k + 1) + ': ' : '') + w); });
-  return Object.assign({}, weak, { sec, pass: runs.every(t => t.pass), pets, scores: runs.map(t => t.score == null ? null : t.score), why, runs: SEEDS > 1 ? runs : undefined });
+  // E14: the idea's role has to be the role the bar plays in at least one run (the app offers an idea for its role)
+  const roleOff = runs.every(t => t.role && !t.roleMatches);
+  if (roleOff) why.push('role: builds as ' + [...new Set(runs.map(t => t.role))].join(' or ') + ', not ' + x.role + ', on every seed');
+  return Object.assign({}, weak, { sec, pass: !roleOff && runs.every(t => t.pass), pets, scores: runs.map(t => t.score == null ? null : t.score), why, runs: SEEDS > 1 ? runs : undefined });
 }
 
 const t0 = Date.now(), rows = [];

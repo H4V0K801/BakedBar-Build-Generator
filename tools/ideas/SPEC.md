@@ -132,7 +132,9 @@ A run **passes** when:
   where the app itself drops an idea bar and builds another, so a second-seed bar between 6.5 and 7 still shows in the app,
 - the bar shares no 5 skills with any community or pre-made bar.
 
-A test (one secondary) passes when both its runs pass, and an idea passes when all its tests pass. A failing idea is
+A test (one secondary) passes when both its runs pass and at least one of them builds the idea's `role` (the app
+offers an idea for its role, so an idea labeled control that always builds a physical bar is mislabeled: change the
+label or the fill), and an idea passes when all its tests pass. A failing idea is
 fixed or cut. If an idea only fails with one listed secondary, take that secondary out of `with`. The report lists
 both scores of each test (`scores`) and every run (`runs`); the summary counts `borderline` ideas, which pass but
 had a run under 7.5. In the app, the generator also never shows a bar that shares 5 or
