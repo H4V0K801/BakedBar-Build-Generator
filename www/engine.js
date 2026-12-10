@@ -1511,6 +1511,8 @@
         if (w ? w !== k : !(m && (MARTIAL_PROFS.has(m.primary) || (MELEE.has(k) && bar.some(x => x && x.n === 'Illusionary Weaponry'))))) push(s.n);
         continue;
       }
+      // E33: "while holding a non-dagger weapon" (Way of the Master) does nothing on a bar that fights with daggers
+      if (/while holding a non-dagger weapon/i.test(s.d || '')) { if (bar.some(x => x && x !== s && x.isAttack && skillWeaponClass(x) === 'daggers') || weapon() === 'daggers') push(s.n); continue; }
       // E31: knockdown immunity (Dolyak Signet, Balanced Stance) also makes Grapple floor only the foe
       if (s.n === 'Grapple') { if (!bar.some(x => x && x !== s && /(if|when|whenever) you (are|would be) knocked down|cannot be knocked down/i.test(x.d || ''))) push(s.n); continue; }
       const al = attuneLineOf(s);
@@ -9571,7 +9573,19 @@
     return g;
   }
   // Is skill s's need `st` met by the rest of the bar, the team, or the fight itself?
+  // E34: "suffering from a hex or condition" (Iron Palm, Necrosis, Signet of Corruption) works with either one, so a
+  // condition on the bar meets the hex need too and the other way round (Crippling Anthem sets up Iron Palm).
+  const HEX_OR_COND_RE = /\b(hex or (a )?condition|condition or (a )?hex)\b/i;
+  const hexOrCond = s => { if (s._hoc === undefined) { try { s._hoc = HEX_OR_COND_RE.test(s.d || ''); } catch (e) { return HEX_OR_COND_RE.test(s.d || ''); } } return s._hoc; };
   function tagNeedMet(st, s, bar, g, ts) {
+    if (tagNeedMet1(st, s, bar, g, ts)) return true;
+    if ((st === 'foe_hexed' || st === 'foe_conditioned') && hexOrCond(s)) {
+      const o = st === 'foe_hexed' ? 'foe_conditioned' : 'foe_hexed';
+      return !!((g && g.has(o)) || tagNeedMet1(o, s, bar, g, ts));
+    }
+    return false;
+  }
+  function tagNeedMet1(st, s, bar, g, ts) {
     if (TAG_FIGHT.has(st)) return true;
     // E6: foes put conditions on you in any fight (Remedy Signet), though a bar that does it itself still earns synergy.
     if (st === 'self_conditioned') return true;
@@ -9649,8 +9663,11 @@
     const made = new Set(); for (const s of bar) for (const st of s.pr) made.add(st);
     const anyCond = COMBO_COND_STATES.some(c => made.has(c)) || bar.some(s => s.f.has('condition_apply'));
     let unmet = 0;
+    const condOK = anyCond || !!(ts && COMBO_COND_STATES.some(c => ts.pr.get(c))), hexOK = made.has('hexed') || !!(ts && ts.pr.get('hexed'));
     for (const s of bar) for (const st of s.co) {
       if (STATE_SKIP.has(st)) continue;
+      // E34: a "hex or condition" skill (Iron Palm, Necrosis) needs one of the two, counted once
+      if ((st === 'any_condition' || st === 'hexed') && s.co.includes('any_condition') && s.co.includes('hexed') && hexOrCond(s)) { if (st === 'hexed' && !condOK && !hexOK) unmet++; continue; }
       if (st === 'any_condition') { if (!anyCond && !(ts && COMBO_COND_STATES.some(c => ts.pr.get(c)))) unmet++; continue; }
       if (st === 'self_enchanted') { if (!bar.some(x => x !== s && x.f.has('enchantment') && (x.f.has('self_only') || x.pr.includes('dervish_enchant')))) unmet++; continue; }
       if (!TEAM_STATES.has(st)) continue; // foe_casting, corpse...: the fight supplies these
@@ -9746,7 +9763,7 @@
   // while sound bars lose nothing.
   const RP_SPIRIT_KILL_RE = /destroy all nearby allies' spirits|all of your spirits die|target (touched )?allied spirit is destroyed/i;
   const RP_SPIRIT_ATK_RE = /spirit'?s attacks?|attacks by (that|this) spirit|struck by its attack|spirits deal .*? with attacks/i;
-  const RP_W = { secondary: 0.4, noAttack: 1.0, condition: 0.35, conditionWeak: 0.6, conditionCap: 1.2, spiritKill: 1.0, spiritAtk: 0.3, weaponSpell: 0.35, enchant: 0.25, weaponNone: 0.9, weaponLow: 0.1, mainLine: 0.25, mainLineStep: 0.1, mainLineCap: 0.7, lines: 0.15, oneSkill12: 0.3, adrenaline: 0.45, adrenCharge: 0.4, adrenDead: 0.5, silence: 0.35, against: 0.8 };
+  const RP_W = { secondary: 0.4, noAttack: 1.0, condition: 0.35, conditionWeak: 0.6, conditionCap: 1.2, spiritKill: 1.0, spiritAtk: 0.3, weaponSpell: 0.35, enchant: 0.25, weaponNone: 0.9, weaponLow: 0.1, mainLine: 0.25, mainLineStep: 0.1, mainLineCap: 0.7, lines: 0.4, oneSkill12: 0.3, adrenaline: 0.45, adrenCharge: 0.4, adrenDead: 0.5, silence: 0.35, against: 0.8 };
   const RP_WEAPON_MIN = 9;
   function rpInfo(s) {
     if (s._rp) return s._rp;
