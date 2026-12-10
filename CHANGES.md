@@ -1,3 +1,15 @@
+# BakedBar 420.69.43: final build-idea library and engine fixes
+
+versionCode 4206943 / versionName 420.69.43. Everything in 420.69.42 below is included. The version went up one step so Google Play accepts this build even if a 420.69.42 build was already uploaded. Web code only: no native code, permissions or Play settings changed.
+
+| Change | Where |
+|---|---|
+| **Build-idea library, final.** 2,867 ideas across all 10 professions and every secondary (plus 74 splash packages). Every idea passed the generator test (2 seeds per secondary, a role check) and the rule checker on the final engine before it shipped; ideas that failed were fixed or left out. | `www/data/ideas.js`, `tools/ideas/` |
+| **Engine fixes E1 to E44 from reviewing the library one idea at a time.** Highlights: skills that would be dead on a bar (no shield, sword or matching weapon, no spells for a casting skill, ashes on attack bars) are kept off it; an attack for a different weapon than the bar's counts as dead; weapon-need skills and other-weapon attacks don't share a bar; "hex or condition" needs are met by either; adrenaline and role labels are counted correctly; the team-basics reward scales down for parties under 4 so a lone bar isn't pushed off its idea; a 4th attribute line costs more, so 3 lines max holds. Full list in `review/fixes.md` (project files). | `www/engine.js` |
+| **Rule checker** catches weapon-need clashes on idea extras. | `tools/ideas/validate.js` (not shipped) |
+
+**Measured on the final data (6 normal party Generates, 6 different seeds):** average team score 8.29 with the idea library, 8.35 without it. 0 rule-check failures, 0 repeated bars, 0 community-bar copies, and no skill set showed up twice.
+
 # BakedBar 420.69.42: smarter bars and honest scoring
 
 versionCode 4206942 / versionName 420.69.42. Built on top of 420.69.41 (tip jar, feedback, phone fixes), which is all still here.

@@ -3,7 +3,7 @@
    Feedback opens an email with the app version filled in. No network calls from the web side. */
 (function () {
   'use strict';
-  var VERSION = '420.69.42';
+  var VERSION = '420.69.43';
   var EMAIL = 'alphametagamma420@gmail.com';
   // Gas-station tips, in the order shown. The title comes from Google Play when it has one.
   var TIPS = [

@@ -7,8 +7,8 @@ android {
         applicationId "com.bakedbar.buildgen"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4206942
-        versionName "420.69.42"
+        versionCode 4206943
+        versionName "420.69.43"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
