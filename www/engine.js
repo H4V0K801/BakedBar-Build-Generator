@@ -334,7 +334,10 @@
   // "Must strike a Hexed foe". Lead/off-hand/dual/knockdown links must be supplied by the same bar (hero AI cannot
   // coordinate them across bars); a hexed-foe link may be supplied by any party member (team supply breaks the link).
   const HARD_RE = [[/must follow an? lead attack/i, 'lead'], [/must follow an? off-hand attack/i, 'offhand'], [/must follow an? dual attack/i, 'dual'], [/must strike a knocked-down foe/i, 'kd'], [/must strike a hexed foe/i, 'hexed']];
-  function produces(s, st) { return st === 'lead' ? s.t === 'Lead attack' : st === 'offhand' ? s.t === 'Off-hand attack' : st === 'dual' ? s.t === 'Dual attack' : st === 'kd' ? s.pr.includes('knocked_down') : st === 'hexed' ? s.f.has('hex_apply') : false; }
+  // E29: a skill whose text says it "counts as" a lead, off-hand or dual attack (Iron Palm, Dancing Daggers, Mantis
+  // Touch, Palm Strike) sets up the next step of the chain like one.
+  const COUNTS_AS_RE = { lead: /counts as an? lead attack/i, offhand: /counts as an? off-hand attack/i, dual: /counts as an? dual attack/i };
+  function produces(s, st) { return st === 'lead' ? (s.t === 'Lead attack' || COUNTS_AS_RE.lead.test(s.d || '')) : st === 'offhand' ? (s.t === 'Off-hand attack' || COUNTS_AS_RE.offhand.test(s.d || '')) : st === 'dual' ? (s.t === 'Dual attack' || COUNTS_AS_RE.dual.test(s.d || '')) : st === 'kd' ? s.pr.includes('knocked_down') : st === 'hexed' ? s.f.has('hex_apply') : false; }
   function chainInfo(bar, teamHex) {
     const memo = new Map();
     const depthOf = (s, seen) => {
