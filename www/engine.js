@@ -1511,7 +1511,8 @@
         if (w ? w !== k : !(m && (MARTIAL_PROFS.has(m.primary) || (MELEE.has(k) && bar.some(x => x && x.n === 'Illusionary Weaponry'))))) push(s.n);
         continue;
       }
-      if (s.n === 'Grapple') { if (!bar.some(x => x && x !== s && /(if|when|whenever) you (are|would be) knocked down/i.test(x.d || ''))) push(s.n); continue; }
+      // E31: knockdown immunity (Dolyak Signet, Balanced Stance) also makes Grapple floor only the foe
+      if (s.n === 'Grapple') { if (!bar.some(x => x && x !== s && /(if|when|whenever) you (are|would be) knocked down|cannot be knocked down/i.test(x.d || ''))) push(s.n); continue; }
       const al = attuneLineOf(s);
       if (al) { if (bar.filter(x => x && x !== s && x.realAttr === al).length < 2) push(s.n); continue; }
       if (s.tg && s.tg.needs.includes('self_casting') && !tagNeedMet('self_casting', s, bar.filter(Boolean), null, null)) { push(s.n); continue; }
