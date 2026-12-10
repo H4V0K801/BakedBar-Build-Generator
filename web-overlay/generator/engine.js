@@ -1472,6 +1472,11 @@
   // attunement needs 2 more skills of its line, and a skill that works "each time you cast a spell" 2 more spells; an
   // item spell (Ritualist ashes) takes the place of the weapon, so it is dead on a bar of attacks.
   const SHIELD_WEAPONS = new Set(['axe', 'sword', 'spear']);
+  // E30: ashes whose drop effect hits foes or helps the party (Grasping Was Kuurong's knockdown, Blind Was Mingson,
+  // Lively Was Naomei) still work on an attack bar: cast, drop at once, keep attacking. Only ashes whose worth is in
+  // holding them (or a drop effect on yourself) take the place of the weapon there.
+  const DROP_USE_RE = /when you drop [\s\S]{0,140}?\b(foes?|party members|allies)\b/i;
+  const ashDropUse = s => !!(s && s.t === 'Item spell' && DROP_USE_RE.test(s.d || ''));
   function equipNeedOf(s) {
     if (s._enq !== undefined) return s._enq;
     const d = s.d || '';
@@ -1510,7 +1515,7 @@
       const al = attuneLineOf(s);
       if (al) { if (bar.filter(x => x && x !== s && x.realAttr === al).length < 2) push(s.n); continue; }
       if (s.tg && s.tg.needs.includes('self_casting') && !tagNeedMet('self_casting', s, bar.filter(Boolean), null, null)) { push(s.n); continue; }
-      if (s.t === 'Item spell' && atkN >= 2) push(s.n);
+      if (s.t === 'Item spell' && atkN >= 2 && !ashDropUse(s)) push(s.n);
     }
     return out;
   }
@@ -1697,7 +1702,7 @@
     if (isChainy(s) && chainInfo(bar.concat([s]), true).depth >= (ideaPinsChainy(m) ? 5 : 3)) return false; // A14: an idea whose core is a chain may complete it
     if (!adrenalineAddOK(m, bar, s)) return false; // A9: adrenaline cap, "lose all adrenaline", nothing to charge it
     // E12: an item spell (Ritualist ashes) takes the place of the weapon, so it doesn't join a bar of attacks or a physical member
-    if (s.t === 'Item spell' && !(m && (isLocked(m, s) || (m.mustSkills || []).includes(s.n))) && (buildsAsFighter(m) || bar.filter(x => x && x.isAttack && x.t !== 'Pet attack').length >= 2)) return false;
+    if (s.t === 'Item spell' && !ashDropUse(s) && !(m && (isLocked(m, s) || (m.mustSkills || []).includes(s.n))) && (buildsAsFighter(m) || bar.filter(x => x && x.isAttack && x.t !== 'Pet attack').length >= 2)) return false;
     // v420.69.34: do not open a new attribute line just for a weakly-scaling utility
     // (prefer no-attribute Resurrect over Flesh of My Flesh). A weak res may still
     // open a line if this member has no no-attribute / already-funded res.
