@@ -1501,6 +1501,13 @@
     let atkN = 0; for (const x of bar) if (x && x.isAttack && x.t !== 'Pet attack') atkN++;
     for (const s of bar) {
       if (!s) continue;
+      // E41: an attack for another weapon than the one the bar fights with (Distracting Blow, a melee attack, on a spear
+      // bar) can't be used. legalAdd keeps fill and the search from adding one, but a must-have skill gets past it. A
+      // "Melee attack" works with any melee weapon (Reap Impurities beside a sword), whatever line it scales with.
+      if (s.isAttack && s.t !== 'Pet attack') {
+        const c = /^Melee attack/i.test(s.t || '') ? 'melee' : skillWeaponClass(s), w = c && weapon();
+        if (w && !(c === w || (c === 'melee' && MELEE.has(w)) || (c === 'ranged' && RANGED.has(w)))) { push(s.n); continue; }
+      }
       const k = equipNeedOf(s);
       if (k === 'shield') { const w = weapon(); if (w ? !SHIELD_WEAPONS.has(w) : !(m && (m.primary === 'Warrior' || m.primary === 'Paragon'))) push(s.n); continue; }
       if (k) {
