@@ -1456,12 +1456,16 @@
   // its primary's skills (a Ranger's preparations, a Mesmer's Illusionary Weaponry, an Assassin's Sharpen Daggers) and
   // skills its primary's weapon serves (Warrior's Endurance on a Dervish's scythe).
   function attackNeedDead(m, bar) {
-    let out = null;
+    let out = null, wcls;
     const own = (m && NATURAL_WEAPONS[m.primary]) || [];
+    // E42: the member's own weapon swings serve its skills only while the bar doesn't fight with another weapon (a
+    // Ranger's arrow preparations beside Spear Swipe have no arrows to work on)
+    const barWeapon = () => (wcls !== undefined ? wcls : (wcls = namedWeapon(bar) || null));
     for (const s of (bar || [])) {
       const k = s && attackNeedOf(s);
-      if (!k || (m && s.p === m.primary)) continue;
-      if (own.some(c => k === c || (k === 'melee' && MELEE.has(c)))) continue;
+      if (!k) continue;
+      const fits = c => k === c || (k === 'melee' && MELEE.has(c));
+      if ((m && s.p === m.primary) || own.some(fits)) { const w = barWeapon(); if (!w || fits(w)) continue; }
       if (!bar.some(x => x !== s && attackServes(x, k))) (out || (out = [])).push(s.n);
     }
     return out;
@@ -1519,7 +1523,15 @@
         continue;
       }
       // E33: "while holding a non-dagger weapon" (Way of the Master) does nothing on a bar that fights with daggers
-      if (/while holding a non-dagger weapon/i.test(s.d || '')) { if (bar.some(x => x && x !== s && x.isAttack && skillWeaponClass(x) === 'daggers') || weapon() === 'daggers') push(s.n); continue; }
+      // E43: it still counts as the bar's one self-enchantment when another skill needs you enchanted (Golden Phoenix Strike)
+      if (/while holding a non-dagger weapon/i.test(s.d || '')) {
+        if (bar.some(x => x && x !== s && x.isAttack && skillWeaponClass(x) === 'daggers') || weapon() === 'daggers') {
+          const needEnch = bar.some(x => x && x !== s && x.tg && x.tg.needs.includes('self_enchanted'));
+          const otherEnch = bar.some(x => x && x !== s && x.tg && tagGives(x).has('self_enchanted'));
+          if (!needEnch || otherEnch) push(s.n);
+        }
+        continue;
+      }
       // E31: knockdown immunity (Dolyak Signet, Balanced Stance) also makes Grapple floor only the foe
       if (s.n === 'Grapple') { if (!bar.some(x => x && x !== s && /(if|when|whenever) you (are|would be) knocked down|cannot be knocked down/i.test(x.d || ''))) push(s.n); continue; }
       const al = attuneLineOf(s);

@@ -20,16 +20,33 @@ const textOK = (v, max) => typeof v === 'string' && v.trim().length >= 3 && v.le
 const ATTACK_KIND = { 'Bow attack': 'bow', 'Spear attack': 'spear', 'Lead attack': 'daggers', 'Off-hand attack': 'daggers', 'Dual attack': 'daggers', 'Dagger attack': 'daggers', 'Scythe attack': 'scythe', 'Axe attack': 'axe', 'Sword attack': 'sword', 'Hammer attack': 'hammer', 'Melee attack': 'melee' };
 const RANGED_KINDS = new Set(['bow', 'spear']);
 const attackKind = n => { const k = by.get(n); return (k && ATTACK_KIND[k.t]) || null; };
-// Does an extra attack need a different weapon than the core's attacks (or the other extra)? Returns the reason or null.
+// The weapon a non-attack skill works through, read from its text the way the engine does: arrow preparations need a
+// bow, "your spear attacks" a spear, "while wielding a sword" a sword... null when it names none.
+const NEED_SKIP = new Set(['"Fear Me!"', 'Ebon Dust Aura', 'Enraging Charge']); // the engine's ATTACK_NEED_SKIP: useful without that weapon
+function needKind(n) {
+  const k = by.get(n); if (!k || ATTACK_KIND[k.t] || NEED_SKIP.has(n)) return null;
+  const d = k.d || '';
+  if (/\byour (next )?arrows?\b|\byour bow attacks|while wielding a bow/i.test(d)) return 'bow';
+  if (/\byour (next )?spear attacks?|\byour spears?\b|while wielding a spear/i.test(d)) return 'spear';
+  if (/\byour dagger attacks|while wielding daggers/i.test(d)) return 'daggers';
+  if (/\byour scythe attacks|\bwith (your|a) scythe\b|while wielding a scythe/i.test(d)) return 'scythe';
+  const w = /while you have an? (sword|axe|hammer) equipped|while wielding an? (sword|axe|hammer)\b/i.exec(d);
+  if (w) return (w[1] || w[2]).toLowerCase();
+  if (/\byour melee attacks|\bhit with a melee attack|\byour next (successful )?melee (hit|attack)|\bfor each melee attack/i.test(d)) return 'melee';
+  return null;
+}
+// Does an extra need a different weapon than the core (its attacks, or the weapon its other skills work through, such
+// as arrow preparations) or the other extra? Returns the reason or null.
 function weaponClash(core, list) {
-  const base = core.map(attackKind).filter(Boolean);
+  const kindOf = n => attackKind(n) || needKind(n);
+  const base = core.map(kindOf).filter(Boolean);
   for (const n of list) {
-    const k = attackKind(n); if (!k) continue;
+    const k = kindOf(n); if (!k) continue;
     const others = base.concat(list.filter(q => q !== n).map(attackKind).filter(Boolean));
     for (const o of others) {
       if (o === k) continue;
       const clash = (k === 'melee' || o === 'melee') ? (RANGED_KINDS.has(k) || RANGED_KINDS.has(o)) : true;
-      if (clash) return n + ' is a ' + k + ' attack, but the bar\'s other attacks use ' + (o === 'melee' ? 'a melee weapon' : o);
+      if (clash) return n + (attackKind(n) ? ' is a ' + k + ' attack' : ' works through a ' + (k === 'melee' ? 'melee weapon' : k)) + ', but the bar\'s other skills use ' + (o === 'melee' ? 'a melee weapon' : o);
     }
   }
   return null;
