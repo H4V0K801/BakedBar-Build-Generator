@@ -6876,7 +6876,10 @@
       if (m.identity === 'panic_mesmer' && !(m.bar || []).some(s => s && s.n === 'Blood Ritual')) pen += 12;
     });
     const tn = settings && settings.teamNeeds;
-    const cov = coverageReward(members, tn);
+    // E32: the team basics (a heal, a battery, protection, removal, damage, control) are worth up to 20 points to a party
+    // of 4 or more, where the bars share them. A smaller party pays for them out of fewer bars, so the reward scales with
+    // its size: a lone bar no longer trades 3 points of its own quality for a protection and a heal splash.
+    const cov = coverageReward(members, tn) * Math.min(1, members.length / 4);
     // [req 8] a Resurrection need is best met by Unyielding Aura on backline Monks (cast + cancel res): reward up to the
     // asked count, so the UA elite only displaces a bar's own elite when a res is actually needed.
     if (tn && (tn.hardRes | 0) > 0) {
