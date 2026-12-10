@@ -1239,6 +1239,14 @@
     return out;
   }
   function weaponOK(m, bar, s) {
+    // E44: a skill that works through attacks of one kind (Illusionary Weaponry's melee swings, a Ranger's arrow
+    // preparations) and an attack of another kind (Spear Swipe) don't share a bar: one of them would sit dead
+    if (s && s.isAttack && s.t !== 'Pet attack') {
+      for (const x of (bar || [])) { const k = x && x !== s && attackNeedOf(x); if (k && !attackServes(s, k)) return false; }
+    } else if (s) {
+      const k = attackNeedOf(s);
+      if (k) { const atk = (bar || []).filter(x => x && x !== s && x.isAttack && x.t !== 'Pet attack'); if (atk.length && !atk.some(x => attackServes(x, k))) return false; }
+    }
     const need = attackRequiredAttr(s);
     const have = memberWeaponAttr(m, bar);
     if (need) {
