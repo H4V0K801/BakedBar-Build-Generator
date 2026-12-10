@@ -209,6 +209,8 @@
   function suitableStances(m, bar, P) { return P.filter(s => stanceSuitable(m, bar, s) && !bar.includes(s)); }
   // PvE-only skills: role hints from their skill text (the tagger misses many title-track skills).
   const PVE_HINT = {
+    // E26: Illusionary Weaponry turns every melee swing into its own damage, so it is the bar's physical engine.
+    'Illusionary Weaponry': { physical: 3 },
     '"Finish Him!"': { physical: 2, caster: 1 }, 'Feel No Pain': { physical: 1.5 }, '"I Am Unstoppable!"': { physical: 1.5 },
     '"You Are All Weaklings!"': { physical: 1.5, control: 1.5 }, '"Dodge This!"': { physical: 1.5 }, '"I Am the Strongest!"': { physical: 2 },
     'Asuran Scan': { physical: 1.5, caster: 1.5 }, 'Mental Block': { caster: 1, control: 1, healer: 1 }, 'Pain Inverter': { caster: 2, control: 1.5 },
@@ -1482,15 +1484,25 @@
   }
   const attuneLineOf = s => { equipNeedOf(s); return s._atl; };
   function needDead(m, bar) {
-    let out = null, wcls;
+    let out = null, wcls, rcls;
     const push = n => (out || (out = [])).push(n);
     const weapon = () => (wcls !== undefined ? wcls : (wcls = chooseWeapon(m, bar) || null));
+    // E27: the weapon the rest of the bar wields. A "while you have a sword equipped" skill names a sword itself, so
+    // the whole bar's weapon always matched it (Deadly Riposte on a Mesmer caster with Swordsmanship 9 scored 8+).
+    const restWeapon = () => (rcls !== undefined ? rcls : (rcls = chooseWeapon(m, bar.filter(x => x && !equipNeedOf(x))) || null));
     let atkN = 0; for (const x of bar) if (x && x.isAttack && x.t !== 'Pet attack') atkN++;
     for (const s of bar) {
       if (!s) continue;
       const k = equipNeedOf(s);
       if (k === 'shield') { const w = weapon(); if (w ? !SHIELD_WEAPONS.has(w) : !(m && (m.primary === 'Warrior' || m.primary === 'Paragon'))) push(s.n); continue; }
-      if (k) { if (weapon() !== k && !bar.some(x => x && x !== s && x.isAttack && skillWeaponClass(x) === k)) push(s.n); continue; }
+      if (k) {
+        if (bar.some(x => x && x !== s && x.isAttack && skillWeaponClass(x) === k)) continue;
+        // no attack of that weapon: it works only where the rest of the bar wields that weapon, or a weapon fighter with
+        // no other weapon picks it up for this skill (a Warrior's Riposte); a caster doesn't carry one for a block
+        const w = restWeapon();
+        if (w ? w !== k : !(m && (MARTIAL_PROFS.has(m.primary) || (MELEE.has(k) && bar.some(x => x && x.n === 'Illusionary Weaponry'))))) push(s.n);
+        continue;
+      }
       if (s.n === 'Grapple') { if (!bar.some(x => x && x !== s && /(if|when|whenever) you (are|would be) knocked down/i.test(x.d || ''))) push(s.n); continue; }
       const al = attuneLineOf(s);
       if (al) { if (bar.filter(x => x && x !== s && x.realAttr === al).length < 2) push(s.n); continue; }
@@ -5749,8 +5761,12 @@
     if (isMonkPrimary(m) && (m.role === 'healer' || m.role === 'protector') && roleFloorOK(bar, m.role)) return m.role;
     // v420.69.42: a bar built on weapon attacks plays physical, whatever else it carries (a bow bar with two attacks
     // and a preparation was labelled Caster Damage).
-    { const atk = bar.filter(s => s && s.isAttack).length, prep = bar.filter(s => s && s.f && s.f.has('preparation')).length;
-      if (atk >= 3 || (atk >= 2 && atk + prep >= 3)) return 'physical'; }
+    { const atkS = bar.filter(s => s && s.isAttack), atk = atkS.length, prep = bar.filter(s => s && s.f && s.f.has('preparation')).length;
+      // E20: attacks that interrupt, knock down, daze or hex are control skills too (Paragon spear control: Stunning
+      // Strike, Spear Swipe, Disrupting Throw). A bar that meets the control floor with at least half of its attacks
+      // being those is weighed by its skills below instead of always reading physical.
+      const ctlBar = roleFloorOK(bar, 'control') && atkS.filter(s => ROLE_FLOOR.control.ok(s)).length * 2 >= atk;
+      if (!ctlBar && (atk >= 3 || (atk >= 2 && atk + prep >= 3))) return 'physical'; }
     if (isMonkPrimary(m)) {
       const hOk = roleFloorOK(bar, 'healer'), pOk = roleFloorOK(bar, 'protector');
       if (hOk && pOk) r = roleSkillCount(bar, 'healer') >= roleSkillCount(bar, 'protector') ? 'healer' : 'protector';
@@ -5762,7 +5778,9 @@
     const cur = m.role === 'utility' ? 'support' : m.role;
     const curOk = cur && cur !== r && ROLE_FLOOR[cur] && roleFloorOK(bar, cur) && !((cur === 'healer' || cur === 'protector') && !isMonkPrimary(m)) && !(cur === 'minion' && !isMinionMaster(m));
     // Utility is the leftover tag and a Monk's Healer / Protector floor wins, so neither is kept over a real role.
-    const keepable = curOk && cur !== 'support' && !(isMonkPrimary(m) && (r === 'healer' || r === 'protector') && cur !== 'healer' && cur !== 'protector');
+    // E21: a support bar that meets its floor and has more support skills than the other role's skills stays support.
+    const supLead = cur === 'support' && roleSkillCount(bar, 'support') > roleSkillCount(bar, r);
+    const keepable = curOk && (cur !== 'support' || supLead) && !(isMonkPrimary(m) && (r === 'healer' || r === 'protector') && cur !== 'healer' && cur !== 'protector');
     if (keepable && roleSkillCount(bar, cur) >= roleSkillCount(bar, r)) return cur;
     return r;
   }
@@ -9031,7 +9049,25 @@
   // E7: a skill that only works while you cast spells (Aura of Restoration's heal and energy) meets a hint only on a
   // bar with spells to cast.
   const fillLive = (s, bar) => !(s.tg.needs.includes('self_casting')) || tagNeedMet('self_casting', s, bar.filter(Boolean).concat(bar.includes(s) ? [] : [s]), null, null);
-  const fillHas = (bar, tag) => bar.some(s => s && s.tg && s.tg.fn.includes(tag) && fillLive(s, bar));
+  // E22: the dead-skill checks (no attacks of its kind, no shield or sword, an attunement with no line, ashes on an
+  // attack bar, a payoff nothing sets up) for one skill on the bar it would join.
+  function fillDead(m, rest, s) {
+    const nb = rest.filter(x => x && x !== s).concat([s]);
+    const w = attackNeedDead(m, nb); if (w && w.includes(s.n)) return true;
+    const q = needDead(m, nb); if (q && q.includes(s.n)) return true;
+    return chainInfo(nb, false).dead.includes(s.n);
+  }
+  // A skill on the bar meets a hint only when it works there (with m: none of the dead-skill checks fail; chain
+  // payoffs are left to the search).
+  const fillHas = (bar, tag, m) => {
+    let dead;
+    return bar.some(s => {
+      if (!s || !s.tg || !s.tg.fn.includes(tag) || !fillLive(s, bar)) return false;
+      if (!m) return true;
+      if (dead === undefined) { const b = bar.filter(Boolean); dead = new Set([].concat(attackNeedDead(m, b) || [], needDead(m, b) || [])); }
+      return !dead.has(s.n);
+    });
+  };
   // non-elite pool skills with the tag, per profession pair and pool settings
   function fillCands(m, tag) {
     const k = [m.primary, m.secondary, m.secMod || '', m.pets ? 1 : 0, m._heroAI && !m.leader ? 1 : 0, m.allowPveOnly ? 1 : 0, m.leader ? 1 : 0, DB ? DB.all.length : 0, tag].join('|');
@@ -9050,7 +9086,7 @@
   function ideaFillShort(m, bar) {
     if (!m || !m._idea || !m._ideaFill || !m._ideaFill.length || !bar) return [];
     const out = [];
-    for (const tag of m._ideaFill) if (!fillHas(bar, tag) && fillCands(m, tag).some(s => fillFit(m, bar, s) > 0 && fillLive(s, bar))) out.push(tag);
+    for (const tag of m._ideaFill) if (!fillHas(bar, tag, m) && fillCands(m, tag).some(s => fillFit(m, bar, s) > 0 && fillLive(s, bar))) out.push(tag);
     return out;
   }
   // Slots a fill swap may take: not locked, not an idea pin, not the elite, not the only skill meeting another hint.
@@ -9080,7 +9116,7 @@
       if (bar.some(x => x && x.n === s.n)) continue;
       const rest = bar.filter((x, q) => x && q !== j);
       const f = fillFit(m, rest, s);
-      if (!f || !fillLive(s, rest) || !legalAdd(m, rest, s, allegiance)) continue;
+      if (!f || !fillLive(s, rest) || !legalAdd(m, rest, s, allegiance) || fillDead(m, rest, s)) continue;
       found++;
       const v = f + R() * 0.5;
       if (v > bv) { bv = v; best = [j, s]; }
@@ -9104,7 +9140,7 @@
       let bar = m.bar.slice(), cur = val(bar), changed = false;
       const err0 = ruleErrN(m, bar, i), n0 = needsMet();
       for (const tag of short) {
-        if (fillHas(bar, tag)) continue;
+        if (fillHas(bar, tag, m)) continue;
         const slots = fillFreeSlots(m, bar, lockN, tag).sort((a, b) => (bar[a].pow || 0) - (bar[b].pow || 0)).slice(0, 4);
         const C = fillCands(m, tag).filter(s => !bar.some(x => x.n === s.n)).map(s => [s, fillFit(m, bar, s)]).filter(c => c[1] > 0)
           .sort((a, b) => (b[1] - a[1]) || ((b[0].pow || 0) - (a[0].pow || 0))).slice(0, 8).map(c => c[0]);
@@ -9112,7 +9148,7 @@
         for (const j of slots) {
           const rest = bar.filter((_, q) => q !== j);
           for (const s of C) {
-            if (!fillFit(m, rest, s) || !fillLive(s, rest) || !legalAdd(m, rest, s, allegiance)) continue;
+            if (!fillFit(m, rest, s) || !fillLive(s, rest) || !legalAdd(m, rest, s, allegiance) || fillDead(m, rest, s)) continue;
             const nb = bar.slice(); nb[j] = s;
             const e = val(nb);
             if (!best || e.v > best.e.v) best = { nb, e };
@@ -9698,7 +9734,7 @@
   // while sound bars lose nothing.
   const RP_SPIRIT_KILL_RE = /destroy all nearby allies' spirits|all of your spirits die|target (touched )?allied spirit is destroyed/i;
   const RP_SPIRIT_ATK_RE = /spirit'?s attacks?|attacks by (that|this) spirit|struck by its attack|spirits deal .*? with attacks/i;
-  const RP_W = { secondary: 0.4, noAttack: 1.0, condition: 0.35, conditionWeak: 0.6, conditionCap: 1.2, spiritKill: 1.0, spiritAtk: 0.3, weaponSpell: 0.35, enchant: 0.25, weaponNone: 0.9, weaponLow: 0.1, mainLine: 0.25, mainLineStep: 0.1, mainLineCap: 0.7, lines: 0.15, oneSkill12: 0.3, adrenaline: 0.45, adrenCharge: 0.4, adrenDead: 0.5, silence: 0.35 };
+  const RP_W = { secondary: 0.4, noAttack: 1.0, condition: 0.35, conditionWeak: 0.6, conditionCap: 1.2, spiritKill: 1.0, spiritAtk: 0.3, weaponSpell: 0.35, enchant: 0.25, weaponNone: 0.9, weaponLow: 0.1, mainLine: 0.25, mainLineStep: 0.1, mainLineCap: 0.7, lines: 0.15, oneSkill12: 0.3, adrenaline: 0.45, adrenCharge: 0.4, adrenDead: 0.5, silence: 0.35, against: 0.8 };
   const RP_WEAPON_MIN = 9;
   function rpInfo(s) {
     if (s._rp) return s._rp;
@@ -9800,7 +9836,7 @@
       }
     }
     // E16: a physical bar needs attack skills
-    if ((m.role === 'physical' || m.role === 'melee' || m.role === 'ranged') && !inf.some(x => x.ownAttack)) add('noAttack', RP_W.noAttack, 'a physical bar with no attack skills');
+    if ((m.role === 'physical' || m.role === 'melee' || m.role === 'ranged') && !inf.some(x => x.ownAttack) && !bar.some(s => s.n === 'Illusionary Weaponry')) add('noAttack', RP_W.noAttack, 'a physical bar with no attack skills'); // E26: Illusionary Weaponry swings
     // rule 2: weapon fighters fund a weapon
     const fighter = rpWeaponFighter(m, bar);
     const rankOf = a => { const e = attrs.find(x => x && x[0] === a); return e ? (e[1] | 0) : 0; };
@@ -9847,6 +9883,25 @@
         if (over > 0) add('silence', RP_W.silence * over, sp.length + ' spells on a ' + sil.n + ' bar, which can\'t cast them while it lasts', blame);
       }
     }
+    // rule 5 (E24): skills that undo the bar's own enchantment. A skill that works only while you aren't enchanted
+    // (Natural Temper) on a bar that keeps a self-enchantment up, and a skill that eats a Dervish
+    // enchantment (Pious Fury, Signet of Pious Light) when the elite Vow is the only one it can eat.
+    {
+      const keep = bar.filter(s => s.tg && s.tg.tempo === 'maintain' && s.f.has('enchantment') && (s.f.has('self_only') || s.pr.includes('dervish_enchant')));
+      const el = bar.find(s => s.e);
+      const vow = el && el.pr.includes('dervish_enchant') && el.tg && el.tg.tempo === 'maintain' && !bar.some(s => s !== el && s.pr.includes('dervish_enchant')) ? el : null;
+      const must = new Set([].concat(m.mustSkills || [], m.lockedNames || [], m.mustElite ? [m.mustElite] : []));
+      const notEnch = [], eats = [];
+      for (const s of bar) {
+        if (must.has(s.n)) continue;
+        // only a self skill you keep up that works solely while unenchanted (Natural Temper); Golden Phoenix Strike's
+        // tag pairs not_enchanted with self_enchanted (it misses unless you are enchanted), Brutal Weapon is the ally's
+        if (s.co.includes('not_enchanted') && !s.co.includes('self_enchanted') && s.tg && s.tg.tgt === 'self' && s.tg.tempo === 'maintain' && keep.some(x => x !== s)) notEnch.push(s.n);
+        else if (vow && s !== vow && s.co.includes('dervish_enchant') && s.tg && s.tg.cost.includes('lose_enchant')) eats.push(s.n);
+      }
+      if (notEnch.length) add('against', RP_W.against * notEnch.length, notEnch.join(', ') + ' works only while you aren\'t enchanted, but the bar keeps ' + (keep.find(x => !notEnch.includes(x.n)) || keep[0]).n + ' up', notEnch);
+      if (eats.length) add('against', RP_W.against * eats.length, eats.join(', ') + ' removes ' + vow.n + ', the only Dervish enchantment on the bar', eats);
+    }
     // rules 12, 14, 16: adrenaline
     {
       const adr = bar.filter(s => s.ad > 0);
@@ -9874,7 +9929,7 @@
     bar = (bar || []).filter(Boolean);
     if (!m || !bar.length) return { blame, want };
     const attrs = (m.attrs && m.attrs.length) ? m.attrs : solveAttributes(m, bar);
-    for (const p of rulePenalties(m, bar, ts, attrs)) if (p.key === 'spiritKill' || p.key === 'adrenaline' || p.key === 'adrenCharge' || p.key === 'oneSkill12' || p.key === 'silence' || p.key === 'secondary') p.skills.forEach(n => blame.add(n));
+    for (const p of rulePenalties(m, bar, ts, attrs)) if (p.key === 'spiritKill' || p.key === 'adrenaline' || p.key === 'adrenCharge' || p.key === 'oneSkill12' || p.key === 'silence' || p.key === 'secondary' || p.key === 'against') p.skills.forEach(n => blame.add(n));
     const inf = bar.map(rpInfo), preds = [];
     if (inf.some(x => x.perSpiritHit) && inf.reduce((a, x) => a + x.spiritAtk, 0) < 3) preds.push(s => rpInfo(s).spiritAtk > 0);
     if (inf.some(x => x.perWeaponSpell) && inf.filter(x => x.weaponSpell).length < 2) preds.push(s => rpInfo(s).weaponSpell);
@@ -9915,7 +9970,10 @@
     const ci = chainInfo(bar, !!ts.pr.get('hexed'));
     if (ci.depth >= 3) { s10 -= (m && m.leader) ? 1.5 : 8; issues.push('strict chain of ' + ci.depth); }
     if (ci.dead.length) { s10 -= 1.0 * ci.dead.length; issues.push('dead: ' + ci.dead.join(', ')); }
-    { const wd = attackNeedDead(ms, bar); if (wd) { s10 -= 1.0 * wd.length; issues.push('dead (no attacks of its kind): ' + wd.join(', ')); } } // v420.69.43 (A11)
+    const wd = attackNeedDead(ms, bar); if (wd) { s10 -= 1.0 * wd.length; issues.push('dead (no attacks of its kind): ' + wd.join(', ')); } // v420.69.43 (A11)
+    // E23: the other dead skills (no shield or sword to use, an attunement or casting skill with too few spells, ashes on
+    // an attack bar) cost the same as the two kinds above, and say why (Aura of Restoration with no spells cost ~0.6).
+    { const qd = (needDead(ms, bar) || []).filter(n => !ci.dead.includes(n) && !(wd && wd.includes(n))); if (qd.length) { s10 -= 1.0 * qd.length; issues.push('dead (nothing on the bar makes it work): ' + qd.join(', ')); } }
     { const up = upkeepIssue(m, bar); if (up) { s10 -= up.level === 'error' ? 5 : 1.2; issues.push(up.text); } }
     if (m && (m.role === 'healer' || m.role === 'protector' || m._forceUA) && (m.primary === 'Monk' || m.secondary === 'Monk') && bar.some(s => s.n === 'Unyielding Aura')) s10 += 0.35;
     const res = bar.filter(s => s.f.has('resurrection')).length; if (res > 1) { s10 -= 0.5 * (res - 1); issues.push('redundant res'); }
