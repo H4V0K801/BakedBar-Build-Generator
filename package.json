@@ -1,6 +1,6 @@
 {
   "name": "bakedbar",
-  "version": "420.69.44",
+  "version": "420.69.45",
   "private": true,
   "description": "BakedBar: Build Generator (Capacitor Android wrapper)",
   "scripts": {

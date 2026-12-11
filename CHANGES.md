@@ -1,6 +1,6 @@
-# Next build (after 420.69.44): Reset, compact counts and more variety
+# BakedBar 420.69.45: Reset, compact counts and more variety
 
-Not built yet. Web code only: no native code, permissions or Play settings changed.
+versionCode 4206945 / versionName 420.69.45. Everything in 420.69.44 below is included. Web code only: no native code, permissions or Play settings changed.
 
 | Change | Where |
 |---|---|
