@@ -1,3 +1,21 @@
+# Next build (after 420.69.43): Team Needs fixes and new needs
+
+Not built yet. Web code only: no native code, permissions or Play settings changed. Found in a Team Needs deep dive at party sizes 4, 6 and 8 (all 19 styles, every single need, and edge cases).
+
+| Change | Where |
+|---|---|
+| **Settings are saved as you change them.** Team Needs, styles, Hero-AI-Friendly, Favor AoE and party size used to be saved only on Generate, so a change made after the last Generate (or before the first) was lost when the app closed. | `www/app.js` (`saveNeeds`, `setPartySize`, `restoreSession`) |
+| **No false Force UA warning.** With Healers, Protectors and Force UA all set, a popup said UA "cannot be placed", though Generate always placed it. The check now counts the Healer and Protector seats the generator fills later. | `www/engine.js` (`detectForceUAPlacement`) |
+| **Met matches the generator.** Rows use the generator's own verdict. An exact row (Healers, Protectors, Resurrection, Minions) with more than asked shows **Too many** instead of Met. | `www/app.js` |
+| **Starting numbers and Reset.** The first screen shows the default style sized for the party (Caster Damage no longer jumps from 2 to 0 on the first size tap), and Reset goes back to that same default instead of Custom with everything off. | `www/app.js` (`defaultNeeds`) |
+| **No impossible asks.** Rows that count members stop at the party size (Force UA at size minus 1), and shrinking the party lowers them. | `www/app.js` (`needMax`, `capNeedsToSize`) |
+| **"Needs met" counts only your Team Needs.** The 6 hidden team basics it also counted (a heal, an energy battery, protection, removal, damage, control) are now Analysis gaps, so every row can say Met while the line says 12/13 no more. | `www/engine.js` (`teamNeedsChip`, `coverageAndGaps`) |
+| **Team-only counting.** Condition and Hex Removal skip cleanses that only help yourself (Conviction, Remedy Signet, Signet of Malice...). Speed is now **Party Speed**: skills that speed up allies ("Make Haste!", "Fall Back!", Godspeed...), not self-only speed or attack speed. A lone bar (no teammates) still counts its own cleanse, so a single build-idea bar is built exactly as before (the idea library test is unchanged). | `www/engine.js` (`isTeamCondRemoval`, `isTeamHexRemoval`, `isPartySpeed`, `coverageReward`) |
+| **Skills or members, per row.** Interrupts, Snares, Party Speed, Enchantment Removal and Damage Protection count skills across the party (one specialist can carry several, up to 12). Condition and Hex Removal, Energy, Healing Support and the role rows count members. Each row says which. Style numbers stay the same, now read as skills where the row counts skills. | `www/engine.js` (`TEAM_NEED_DEFS`, `countNeed`, `topUpSkillNeeds`) |
+| **New needs.** **Damage Protection** (protection spells, party blocks, Blind, Weakness, anti-melee hexes; skills), **Healing Support** (members of any profession with 2+ ally heals) and **Team Combos** (a setup on one member that another member cashes in, like a knockdown into Aftershock). | `www/engine.js`, `www/app.js` |
+| **Clearer rows.** Each row shows Have and Want, its unit (Exact or At least, members or skills), and a hint on its own line; rows set to 0 are compact but still show Have. Tap a row to see which members cover it (they are highlighted) and, when short, by how much and what to change. The status line names the needs that were missed and opens Advanced Needs when one of them is there. The More button names the chosen style, Hero-AI-Friendly and Favor AoE keep the chosen style, and the +/- buttons are read aloud with the row name. The style text is one line with "More about this style". | `www/app.js`, `www/index.html`, `www/styles.css` |
+| **Guide.** How to Use explains Have and Want, members and skills, the new needs, and the team score (an average out of 10, not N×10+20). | `www/index.html` |
+
 # BakedBar 420.69.43: final build-idea library and engine fixes
 
 versionCode 4206943 / versionName 420.69.43. Everything in 420.69.42 below is included. The version went up one step so Google Play accepts this build even if a 420.69.42 build was already uploaded. Web code only: no native code, permissions or Play settings changed.

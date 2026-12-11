@@ -250,11 +250,13 @@
     size = Math.max(1, Math.min(8, n | 0 || 1));
     if (teamNeeds && teamNeeds.preset && teamNeeds.preset !== 'Custom' && TEAM_NEED_PRESETS[teamNeeds.preset]) {
       const scaled = presetNeeds(teamNeeds.preset);
-      if (scaled) teamNeeds = cloneNeeds(Object.assign({ preset: teamNeeds.preset }, scaled));
-      syncHiddenMins();
+      if (scaled) teamNeeds = cloneNeeds(Object.assign({ preset: teamNeeds.preset, heroAI: teamNeeds.heroAI, favorAoe: teamNeeds.favorAoe }, scaled));
     }
+    if (teamNeeds) capNeedsToSize(); // 12-11: no member row asks for more members than the party has
+    syncHiddenMins();
     renderSlots();
     renderTeamNeeds();
+    try { persistSession(); } catch (e) { /* storage off */ } // 12-11: party size is kept even before the first Generate
   }
   $('#sizes').addEventListener('click', e => { if (e.target.dataset.size) setPartySize(+e.target.dataset.size); });
   $('#customSize').addEventListener('change', e => { setPartySize(+e.target.value || 1); });
@@ -266,12 +268,7 @@
     size = 8;
     slots = Array.from({ length: 8 }, emptySlot);
     if (slots[0]) slots[0].allowPveOnly = true;
-    teamNeeds = cloneNeeds({
-      preset: 'Custom', healers: 0, protectors: 0, hardRes: 0, forceUA: 0, condRemoval: 0, hexRemoval: 0,
-      damage: { physical: 0, caster: 0, conditions: 0, spirits: 0, minions: 0 },
-      advanced: { meleePhysical: 0, rangedPhysical: 0, interrupts: 0, snares: 0, speed: 0, energy: 0, enchantmentRemoval: 0 },
-      heroAI: true, favorAoe: true
-    });
+    teamNeeds = defaultNeeds(); // 12-11: Reset goes back to what a new install shows (Balanced Hero Team for 8)
     if ($('#secMod')) $('#secMod').checked = true;
     if ($('#heroLimits')) $('#heroLimits').checked = false;
     if ($('#pets')) $('#pets').checked = false;
@@ -313,15 +310,12 @@
     });
   }
 
-  const NEED_REQS = [
-    { key: 'healers', label: 'Healers', hint: 'Exact number of backline Mo/x Monk healers on Healing Prayers. 0 means off.', max: 8 },
-    { key: 'protectors', label: 'Protectors', hint: 'Exact number of backline Mo/x Monk protectors on Protection Prayers. 0 means off.', max: 8 },
-    { key: 'condRemoval', label: 'Condition Removal', hint: 'Skills that remove conditions.', max: 16 },
-    { key: 'hexRemoval', label: 'Hex Removal', hint: 'Skills that remove hexes.', max: 16 },
-    // [req 8] resurrection need and Force UA on Backline: number values like the other needs, reset to 0 after each Generate
-    { key: 'hardRes', label: 'Resurrection', hint: 'Builds that carry an in-combat resurrection skill. 0 means off.', max: 8 },
-    { key: 'forceUA', label: 'Force UA on Backline', hint: 'This many backline heroes (Healer / Protector) carry UA, the hero AI\'s best res. 0 means off.', max: 7 }
-  ];
+  // Team Needs rows (12-11). Labels, hints and what each row counts (members, skills or combos) come from the engine,
+  // so the screen and the generator always agree. Member rows stop at the party size; skill and combo rows at 12.
+  const NEED_DEFS = (E && typeof E.teamNeedDefs === 'function') ? E.teamNeedDefs() : {};
+  const NEED_SKILL_MAX = (E && E.NEED_SKILL_MAX) || 12;
+  const needSpec = key => Object.assign({ key, label: key, hint: '', unit: 'members', exact: false }, NEED_DEFS[key] || {});
+  const NEED_REQS = ['healers', 'protectors', 'condRemoval', 'hexRemoval', 'hardRes', 'forceUA'].map(needSpec);
   const NEED_MIX = [
     { key: 'physical', label: 'Physical' },
     { key: 'caster', label: 'Caster Damage' },
@@ -329,27 +323,38 @@
     { key: 'spirits', label: 'Spirits' },
     { key: 'minions', label: 'Minions' }
   ];
-  const NEED_ADV = [
-    { key: 'meleePhysical', label: 'Melee Physical', hint: 'Physical bars on melee weapon attacks.', max: 8 },
-    { key: 'rangedPhysical', label: 'Ranged Physical', hint: 'Physical bars on bow or spear attacks.', max: 8 },
-    { key: 'interrupts', label: 'Interrupts', hint: 'Skills that interrupt foes.', max: 8 },
-    { key: 'snares', label: 'Snares', hint: 'Skills that slow or snare foes.', max: 8 },
-    { key: 'speed', label: 'Speed', hint: 'Movement or attack-speed skills.', max: 8 },
-    { key: 'energy', label: 'Energy', hint: 'Energy support for the party.', max: 8 },
-    { key: 'enchantmentRemoval', label: 'Enchantment Removal', hint: 'Skills that strip enchantments.', max: 8 }
-  ];
+  const NEED_ADV = ['meleePhysical', 'rangedPhysical', 'interrupts', 'snares', 'speed', 'energy', 'enchantmentRemoval', 'damageProtection', 'healingSupport', 'teamCombos'].map(needSpec);
+  const ADV_KEYS = NEED_ADV.map(x => x.key);
+  function needMax(key) {
+    const d = needSpec(key);
+    if (key === 'forceUA') return Math.max(0, size - 1); // never on the player
+    return d.unit === 'members' ? size : NEED_SKILL_MAX;
+  }
   function cloneNeeds(src) {
     const d = src.damage || {}, a = src.advanced || {};
+    const adv = {};
+    ADV_KEYS.forEach(k => { adv[k] = a[k] | 0; });
     return {
       preset: src.preset || 'Custom',
       healers: src.healers | 0, protectors: src.protectors | 0, hardRes: src.hardRes | 0, forceUA: src.forceUA | 0,
       condRemoval: src.condRemoval | 0, hexRemoval: src.hexRemoval | 0,
       damage: { physical: d.physical | 0, caster: d.caster | 0, conditions: d.conditions | 0, spirits: d.spirits | 0, minions: d.minions | 0 },
-      advanced: { meleePhysical: a.meleePhysical | 0, rangedPhysical: a.rangedPhysical | 0, interrupts: a.interrupts | 0, snares: a.snares | 0, speed: a.speed | 0, energy: a.energy | 0, enchantmentRemoval: a.enchantmentRemoval | 0 },
+      advanced: adv,
       heroAI: !!src.heroAI, favorAoe: !!src.favorAoe
     };
   }
-  let teamNeeds = cloneNeeds(Object.assign({ preset: 'Balanced Hero Team' }, TEAM_NEED_PRESETS['Balanced Hero Team']));
+  // A member row asked higher than the party allows is lowered to the party size (Custom keeps its numbers otherwise).
+  function capNeedsToSize() {
+    ['healers', 'protectors', 'condRemoval', 'hexRemoval', 'hardRes', 'forceUA'].forEach(k => { teamNeeds[k] = Math.min(teamNeeds[k] | 0, needMax(k)); });
+    NEED_MIX.forEach(x => { teamNeeds.damage[x.key] = Math.min(teamNeeds.damage[x.key] | 0, size); });
+    ADV_KEYS.forEach(k => { teamNeeds.advanced[k] = Math.min(teamNeeds.advanced[k] | 0, needMax(k)); });
+  }
+  // The default a new install starts with, and what Reset goes back to: Balanced Hero Team sized for the party.
+  const DEFAULT_PRESET = 'Balanced Hero Team';
+  function defaultNeeds() {
+    return cloneNeeds(Object.assign({ preset: DEFAULT_PRESET }, presetNeeds(DEFAULT_PRESET) || TEAM_NEED_PRESETS[DEFAULT_PRESET] || {}));
+  }
+  let teamNeeds = defaultNeeds();
   function currentTeamNeeds() { return cloneNeeds(teamNeeds); }
   function syncHiddenMins() {
     const set = (id, v) => { const el = $(id); if (el) el.value = v | 0; };
@@ -359,9 +364,10 @@
     set('#minRes', teamNeeds.hardRes);
     set('#minMMs', teamNeeds.damage.minions);
   }
+  function saveNeeds() { try { persistSession(); } catch (e) { /* storage off */ } }
   function applyNeedPreset(name, user) {
     if (name !== 'Custom' && TEAM_NEED_PRESETS[name]) {
-      teamNeeds = cloneNeeds(Object.assign({ preset: name }, presetNeeds(name) || TEAM_NEED_PRESETS[name]));
+      teamNeeds = cloneNeeds(Object.assign({ preset: name, heroAI: teamNeeds.heroAI, favorAoe: teamNeeds.favorAoe }, presetNeeds(name) || TEAM_NEED_PRESETS[name]));
       applyPresetToSlots(name);
       renderSlots();
     } else if (user) {
@@ -371,68 +377,110 @@
     }
     syncHiddenMins();
     renderTeamNeeds();
+    saveNeeds();
   }
-  function stepperHTML(group, key, val, max) {
-    return `<div class="stepper" data-group="${group}" data-key="${key}"><button type="button" data-step="-1" aria-label="Decrease">−</button><span>${val}</span><button type="button" data-step="1" aria-label="Increase">+</button></div>`;
+  function stepperHTML(group, key, val, max, label) {
+    const nm = esc(label || key);
+    return `<div class="stepper" data-group="${group}" data-key="${key}"><button type="button" data-step="-1" aria-label="Decrease ${nm}"${val <= 0 ? ' disabled' : ''}>−</button><span aria-label="${nm}: want ${val}">${val}</span><button type="button" data-step="1" aria-label="Increase ${nm}"${val >= max ? ' disabled' : ''}>+</button></div>`;
   }
-  function reqRow(spec, val, have, known) {
-    const flag = !known ? '' : `<span class="flag${have >= val && val > 0 || (val === 0) && known ? (val === 0 ? '' : '') : ''}${known && val > 0 ? (have >= val ? '' : ' no') : ''}">${known && val > 0 ? (have >= val ? 'Met' : 'Not Met') : ''}</span>`;
-    const haveEl = known ? `<span class="have" title="Have ${have}">${have}</span>` : '';
-    return `<div class="req" data-key="${spec.key}"><div><b>${esc(spec.label)}</b>${spec.hint ? `<small>${esc(spec.hint)}</small>` : ''}</div><div class="stat">${flag}${haveEl}${stepperHTML('root', spec.key, val, spec.max)}</div></div>`;
+  const UNIT_WORD = { members: ['member', 'members'], skills: ['skill', 'skills'], combos: ['combo', 'combos'] };
+  const unitWord = (u, n) => (UNIT_WORD[u] || UNIT_WORD.members)[n === 1 ? 0 : 1];
+  // Met / Not Met / Too many (exact rows), from the engine's own verdict.
+  function needFlag(it) {
+    if (!it || it.need <= 0) return '';
+    if (it.over) return '<span class="flag warn">Too many</span>';
+    return `<span class="flag${it.ok ? '' : ' no'}">${it.ok ? 'Met' : 'Not Met'}</span>`;
   }
-  // cleaner flag
-  function metFlag(have, need, known) {
-    if (!known || need <= 0) return '';
-    return `<span class="flag${have >= need ? '' : ' no'}">${have >= need ? 'Met' : 'Not Met'}</span><span class="have">${have}</span>`;
+  let openNeed = null; // the row whose "who covers it" line is open
+  function memberName(i) {
+    const m = result && result.members && result.members[i];
+    const who = i === 0 ? 'Player' : 'Hero ' + i;
+    return m ? who + ' (' + (E.ABBR && E.ABBR[m.primary] || m.primary) + '/' + (m.secondary && m.secondary !== 'None' ? (E.ABBR && E.ABBR[m.secondary] || m.secondary) : 'x') + ')' : who;
+  }
+  function needDetail(spec, it) {
+    if (!result || !result.members || typeof E.needContributors !== 'function') return '';
+    const who = E.needContributors(result.members, spec.key);
+    const u = spec.unit || 'members';
+    const list = who.length ? who.map(w => esc(memberName(w.i)) + (u === 'members' ? '' : ' · ' + w.n + ' ' + unitWord(u === 'combos' ? 'combos' : 'skills', w.n))).join(', ') : 'nobody in this party';
+    let why = '';
+    if (it && it.need > 0 && it.over) why = `<br><b>${it.have - it.need} more than asked.</b> This row is an exact count. Generate again, or raise the count to ${it.have}.`;
+    else if (it && it.need > 0 && !it.ok) why = `<br><b>Short by ${it.need - it.have} ${unitWord(u, it.need - it.have)}.</b> Generate again, lower the count, or free a locked or hand-picked member so the generator can change it.`;
+    return `<div class="need-who" role="note"><b>Covered by:</b> ${list}${why}</div>`;
+  }
+  function highlightNeedMembers() {
+    document.querySelectorAll('.need-hl').forEach(el => el.classList.remove('need-hl'));
+    if (!openNeed || !result || !result.members || typeof E.needContributors !== 'function') return;
+    E.needContributors(result.members, openNeed).forEach(w => document.querySelectorAll(`.trow[data-member="${w.i}"], .card[data-member="${w.i}"]`).forEach(el => el.classList.add('need-hl')));
+  }
+  function needRow(spec, group, val, it, known) {
+    const max = group === 'damage' ? size : needMax(spec.key);
+    const have = known && it ? it.have : null;
+    const u = spec.unit || 'members';
+    const haveEl = have == null ? '' : `<span class="have" title="What the party has now">Have ${have}</span>`;
+    const tag = (spec.exact ? 'Exact' : 'At least') + ' · ' + unitWord(u, 2);
+    const open = openNeed === spec.key && known;
+    return `<div class="req${val > 0 ? '' : ' off'}${open ? ' open' : ''}" data-need="${spec.key}"${known ? ` tabindex="0" role="button" aria-expanded="${open ? 'true' : 'false'}" title="Tap to see who covers this"` : ''}>
+      <div class="req-main"><div><b>${esc(spec.label)}</b><span class="unit">${esc(tag)}</span></div>
+      <div class="stat">${needFlag(it)}${haveEl}<span class="want-lbl">Want</span>${stepperHTML(group, spec.key, val, max, spec.label)}</div></div>
+      <small class="req-hint">${esc(spec.hint)}</small>
+      ${open ? needDetail(spec, it) : ''}</div>`;
   }
   function renderTeamNeeds() {
     const box = $('#teamNeeds'); if (!box) return;
     document.querySelectorAll('#needPresets [data-preset]').forEach(b => b.classList.toggle('on', b.dataset.preset === teamNeeds.preset));
     const moreBtn = document.getElementById('needPresetMore');
-    if (moreBtn) moreBtn.classList.toggle('on', !!(E.MORE_PRESETS && E.MORE_PRESETS.includes(teamNeeds.preset)));
+    const inMore = !!(E.MORE_PRESETS && E.MORE_PRESETS.includes(teamNeeds.preset));
+    if (moreBtn) { moreBtn.classList.toggle('on', inMore); moreBtn.textContent = inMore ? 'More: ' + teamNeeds.preset : 'More'; }
     const help = $('#needHelp');
-    if (help) help.textContent = (TEAM_NEED_PRESETS[teamNeeds.preset] && TEAM_NEED_PRESETS[teamNeeds.preset].help) || 'Set the counts you want; Generate will try to meet them.';
-    const cov = result && E.teamNeedsCoverage ? E.teamNeedsCoverage(result.members, teamNeeds) : null;
-    const haveOf = key => {
-      if (!cov) return { have: 0, known: false };
-      const it = cov.items.find(x => x.key === key);
-      return { have: it ? it.have : 0, known: true, ok: it ? it.ok : true };
-    };
+    const presetHelp = TEAM_NEED_PRESETS[teamNeeds.preset] && TEAM_NEED_PRESETS[teamNeeds.preset].help;
+    const fullHelp = presetHelp || 'Set the counts you want. Generate will try to meet them.';
+    if (help) {
+      const first = (fullHelp.match(/^.*?[.!?](\s|$)/) || [fullHelp])[0].trim();
+      help.innerHTML = presetHelp && first.length < fullHelp.length - 2
+        ? `<details class="help-more"><summary>${esc(first)} <span class="more-lnk">More about this style</span></summary><span>${esc(fullHelp.slice(first.length).trim())}</span></details>`
+        : esc(fullHelp);
+    }
+    const cov = result && E.teamNeedsCoverage ? E.teamNeedsCoverage(result.members, teamNeeds, true) : null;
+    const itemOf = key => cov ? cov.items.find(x => x.key === key) : null;
     const reqs = $('#needReqs');
-    if (reqs) reqs.innerHTML = NEED_REQS.map(spec => {
-      const h = haveOf(spec.key);
-      return `<div class="req"><div><b>${esc(spec.label)}</b><small>${esc(spec.hint)}</small></div><div class="stat">${metFlag(h.have, teamNeeds[spec.key], h.known)}${stepperHTML('root', spec.key, teamNeeds[spec.key], spec.max)}</div></div>`;
-    }).join('');
+    if (reqs) reqs.innerHTML = NEED_REQS.map(spec => needRow(spec, 'root', teamNeeds[spec.key] | 0, itemOf(spec.key), !!cov)).join('');
     const mix = $('#needMix');
-    if (mix) mix.innerHTML = `<span class="lbl">Damage Mix</span><div class="mix-grid">${NEED_MIX.map(spec => {
-      const h = haveOf(spec.key);
-      return `<div class="mix-item"><span>${esc(spec.label)}</span><div class="stat">${metFlag(h.have, teamNeeds.damage[spec.key], h.known)}${stepperHTML('damage', spec.key, teamNeeds.damage[spec.key], 8)}</div></div>`;
+    if (mix) mix.innerHTML = `<span class="lbl">Damage Mix <small>members</small></span><div class="mix-grid">${NEED_MIX.map(spec => {
+      const it = itemOf(spec.key), val = teamNeeds.damage[spec.key] | 0;
+      return `<div class="mix-item${val > 0 ? '' : ' off'}"><span>${esc(spec.label)}</span><div class="stat">${needFlag(it)}${cov && it ? `<span class="have" title="What the party has now">Have ${it.have}</span>` : ''}${stepperHTML('damage', spec.key, val, size, spec.label)}</div></div>`;
     }).join('')}</div>`;
     const adv = $('#needAdvReqs');
-    if (adv) adv.innerHTML = NEED_ADV.map(spec => {
-      const h = haveOf(spec.key);
-      return `<div class="req"><div><b>${esc(spec.label)}</b><small>${esc(spec.hint)}</small></div><div class="stat">${metFlag(h.have, teamNeeds.advanced[spec.key], h.known)}${stepperHTML('advanced', spec.key, teamNeeds.advanced[spec.key], spec.max)}</div></div>`;
-    }).join('');
+    if (adv) adv.innerHTML = NEED_ADV.map(spec => needRow(spec, 'advanced', teamNeeds.advanced[spec.key] | 0, itemOf(spec.key), !!cov)).join('');
     const hai = $('#heroAI'), fao = $('#favorAoe');
     if (hai) { hai.classList.toggle('on', teamNeeds.heroAI); hai.setAttribute('aria-pressed', teamNeeds.heroAI ? 'true' : 'false'); }
     if (fao) { fao.classList.toggle('on', teamNeeds.favorAoe); fao.setAttribute('aria-pressed', teamNeeds.favorAoe ? 'true' : 'false'); }
-    const text = !cov ? '' : (cov.allOk ? 'All visible needs are met.' : 'Some needs are not met. Generate again or loosen a count.');
+    let text = '';
+    if (cov) {
+      const asked = cov.items.filter(x => x.need > 0), miss = asked.filter(x => !x.ok);
+      if (!asked.length) text = 'No Team Needs are set.';
+      else if (!miss.length) text = 'All ' + asked.length + ' Team Need' + (asked.length === 1 ? ' is' : 's are') + ' met.';
+      else text = (asked.length - miss.length) + ' of ' + asked.length + ' Team Needs met. ' + (miss.some(x => x.over) ? 'Check: ' : 'Not met: ') + miss.map(x => x.label + (x.over ? ' (too many)' : '')).join(', ') + '. Generate again or change a count.';
+      const advDet = document.getElementById('needAdvanced');
+      if (advDet && miss.some(x => ADV_KEYS.includes(x.key))) advDet.open = true;
+    }
     ['needMetLine', 'needMetPin'].forEach(id => {
       const line = document.getElementById(id);
       if (!line) return;
       if (!text) { line.hidden = true; line.textContent = ''; }
       else { line.hidden = false; line.textContent = text; }
     });
+    highlightNeedMembers();
   }
   function updateNeedMeters(ms) { renderTeamNeeds(); }
   function bumpNeed(group, key, delta) {
     const clamp = (v, max) => Math.max(0, Math.min(max, (v | 0) + delta));
-    if (group === 'root') teamNeeds[key] = clamp(teamNeeds[key], (NEED_REQS.find(x => x.key === key) || { max: 8 }).max);
-    else if (group === 'damage') teamNeeds.damage[key] = clamp(teamNeeds.damage[key], 8);
-    else if (group === 'advanced') teamNeeds.advanced[key] = clamp(teamNeeds.advanced[key], 8);
+    if (group === 'root') teamNeeds[key] = clamp(teamNeeds[key], needMax(key));
+    else if (group === 'damage') teamNeeds.damage[key] = clamp(teamNeeds.damage[key], size);
+    else if (group === 'advanced') teamNeeds.advanced[key] = clamp(teamNeeds.advanced[key], needMax(key));
     teamNeeds.preset = 'Custom';
     syncHiddenMins();
     renderTeamNeeds();
+    saveNeeds();
   }
   function wireTeamNeeds() {
     const box = $('#teamNeeds'); if (!box) return;
@@ -446,8 +494,15 @@
         bumpNeed(wrap.dataset.group, wrap.dataset.key, +st.dataset.step);
         return;
       }
-      if (e.target.id === 'heroAI') { teamNeeds.heroAI = !teamNeeds.heroAI; teamNeeds.preset = 'Custom'; renderTeamNeeds(); return; }
-      if (e.target.id === 'favorAoe') { teamNeeds.favorAoe = !teamNeeds.favorAoe; teamNeeds.preset = 'Custom'; renderTeamNeeds(); return; }
+      // 12-11: these two change how bars are built, not any count, so the chosen style stays selected.
+      if (e.target.id === 'heroAI') { teamNeeds.heroAI = !teamNeeds.heroAI; renderTeamNeeds(); saveNeeds(); return; }
+      if (e.target.id === 'favorAoe') { teamNeeds.favorAoe = !teamNeeds.favorAoe; renderTeamNeeds(); saveNeeds(); return; }
+      const row = e.target.closest('.req[data-need][role="button"]');
+      if (row && !e.target.closest('.stepper') && !e.target.closest('.need-who')) { openNeed = openNeed === row.dataset.need ? null : row.dataset.need; renderTeamNeeds(); }
+    });
+    box.addEventListener('keydown', e => {
+      const row = e.target.closest('.req[data-need][role="button"]');
+      if (row && e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openNeed = openNeed === row.dataset.need ? null : row.dataset.need; renderTeamNeeds(); const again = box.querySelector(`.req[data-need="${row.dataset.need}"]`); if (again) again.focus(); }
     });
     syncHiddenMins();
     renderTeamNeeds();
@@ -457,7 +512,7 @@
       hidden.addEventListener('input', () => {
         teamNeeds.healers = num('#minHealers', 8);
         teamNeeds.protectors = num('#minProtectors', 8);
-        teamNeeds.condRemoval = num('#minCond', 16);
+        teamNeeds.condRemoval = num('#minCond', size);
         teamNeeds.hardRes = num('#minRes', 8);
         teamNeeds.damage.minions = num('#minMMs', 4);
         teamNeeds.preset = 'Custom';
@@ -469,7 +524,7 @@
         teamNeeds = cloneNeeds({
           preset: 'Custom', healers: 0, protectors: 0, hardRes: 0, forceUA: 0, condRemoval: 0, hexRemoval: 0,
           damage: { physical: 0, caster: 0, conditions: 0, spirits: 0, minions: 0 },
-          advanced: { interrupts: 0, snares: 0, speed: 0, energy: 0, enchantmentRemoval: 0 },
+          advanced: {},
           heroAI: false, favorAoe: false
         });
       } else if (spec && typeof spec === 'object') {
@@ -1114,6 +1169,7 @@
       slots = slotList.map(x => ({ primary: x.primary, secondary: x.secondary || 'None', preferred: x.preferred || '', locked: (x.locked || []).slice(), buildLocked: !!x.buildLocked, profLocked: !!x.profLocked, allowPveOnly: !!x.allowPveOnly, wantedRole: (!x.wantedRole || x.wantedRole === 'any') ? 'random' : x.wantedRole, profSource: x.profSource || (x.primary === 'Random' ? 'random' : 'user'), roleSource: x.roleSource || 'user', keepProfOnReroll: !!x.keepProfOnReroll }));
       renderSlots();
     }
+    if (teamNeeds) { capNeedsToSize(); syncHiddenMins(); renderTeamNeeds(); } // 12-11: an older save may ask for more members than the party has
   }
   function reopenPacked(rec, asTeam, opts) {
     if (!rec) return;
@@ -1910,7 +1966,7 @@
         <div class="t-act"><button data-reroll="${i}"${frozen ? ' disabled title="Unlock this build to re-roll it"' : ' title="Re-roll this party member only. The other members stay the same. Skill locks are kept."'}>Re-roll</button><button class="gold t-copy" data-copy="${i}" title="Copy ${esc(slotLabel(i))}'s template code">Copy</button><button class="save t-save" data-save="${i}" title="Download as a skill template file">Save</button>${buildLockBtn(i)}</div>
       </div>`;
     }).join('');
-    return `<div class="team-head"><h3>Team <small>${ms.length} member${ms.length > 1 ? 's' : ''} · team score <span id="teamScoreVal" title="${esc('Average build score of the party members (1–10). Needs met counts the team basics (a heal, an energy battery, protection, condition or hex removal, damage, control) plus every Team Need you asked for.' + ((teamParts() || {}).needsMissing && (teamParts() || {}).needsMissing.length ? ' Missing: ' + teamParts().needsMissing.join(', ') + '.' : ''))}">${esc(teamText())}</span></small></h3><div class="team-acts"><button class="star-team${S && S.isTeamStarred(ms) ? ' on' : ''}" title="Favorite this team" aria-pressed="${S && S.isTeamStarred(ms) ? 'true' : 'false'}">★ Favorite Team</button><button class="saveAll" title="Download all builds as skill template files (one zip; unzip into the game's Templates\\Skills folder in Documents)">Save All Builds</button></div></div>
+    return `<div class="team-head"><h3>Team <small>${ms.length} member${ms.length > 1 ? 's' : ''} · team score <span id="teamScoreVal" title="${esc('Average build score of the party members (1–10). Needs met counts the Team Needs you set. Team basics the party lacks (a heal, energy support, removal, damage, control) are listed under Analysis, Gaps.' + ((teamParts() || {}).needsMissing && (teamParts() || {}).needsMissing.length ? ' Missing: ' + teamParts().needsMissing.join(', ') + '.' : ''))}">${esc(teamText())}</span></small></h3><div class="team-acts"><button class="star-team${S && S.isTeamStarred(ms) ? ' on' : ''}" title="Favorite this team" aria-pressed="${S && S.isTeamStarred(ms) ? 'true' : 'false'}">★ Favorite Team</button><button class="saveAll" title="Download all builds as skill template files (one zip; unzip into the game's Templates\\Skills folder in Documents)">Save All Builds</button></div></div>
       <p class="lock-hint">Double-tap a skill to lock it.</p>
       <div class="tsummary">${chips}</div>${missed}<div class="trows">${rows}</div>`;
   }
@@ -2211,7 +2267,20 @@
     if (!S) return false;
     let rec;
     try { rec = S.loadSession(); } catch (e) { return false; }
-    if (!rec || !rec.members || !rec.members.length) return false;
+    if (!rec) return false;
+    // 12-11: settings changed before the first Generate (Team Needs, party size, slots) are kept too.
+    if (!rec.members || !rec.members.length) {
+      if (!rec.settings && !rec.slots) return false;
+      try {
+        applyPackedSettings(rec.settings, rec.slots);
+        result = null;
+        const st0 = $('#status');
+        if (st0) { st0.className = 'status'; st0.textContent = 'Restored your settings. Press Generate for a party.'; }
+        renderSlots();
+        if (typeof renderTeamNeeds === 'function') renderTeamNeeds();
+        return true;
+      } catch (e) { return false; }
+    }
     try {
       applyPackedSettings(rec.settings, rec.slots);
       if (rec.staleParty || !rec.members || !rec.members.length) {
