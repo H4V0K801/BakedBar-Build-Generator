@@ -1,3 +1,13 @@
+# BakedBar 420.69.46: fix the freeze when tapping a style
+
+versionCode 4206946 / versionName 420.69.46. Everything in 420.69.45 below is included. Web code only: no native code, permissions or Play settings changed.
+
+| Change | Where |
+|---|---|
+| **No freeze when you tap a style.** 420.69.45's wider style seats give some styles a few thousand possible teams, and the style check looked every skill up again for each one. On a phone-speed CPU, tapping Discordway took 24 seconds, Minion Bombers 6 and SoS Spirit Rush 5. Each build's removal skills are now looked up once and every result is remembered, so every style tap takes under 0.2 seconds on the same test. The style numbers and the parties generated are exactly the same as 420.69.45. | `www/engine.js` (`scaledPresetNeeds`, `pvHasFlag`, `pvValidComps`) |
+
+Tested on this code: tap timing for all 19 styles and party sizes at 6x CPU slowdown (worst 0.2 s, was 24 s), scaled style needs identical to 420.69.45 for every style at sizes 1 to 8, the same seeds give identical parties, smoke test 45 of 45, Team Needs screen and Reset checks pass.
+
 # BakedBar 420.69.45: Reset, compact counts and more variety
 
 versionCode 4206945 / versionName 420.69.45. Everything in 420.69.44 below is included. Web code only: no native code, permissions or Play settings changed.

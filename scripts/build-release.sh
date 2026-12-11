@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 KEYS="${BAKEDBAR_KEYS_DIR:-/workspace/gwsb/keys}"
 BUNDLETOOL="${BUNDLETOOL_JAR:-$ROOT/../tools/bundletool-all-1.18.3.jar}"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}" ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
-VERSION=420.69.45
+VERSION=420.69.46
 
 cd "$ROOT"
 # Rebuild www/ from the original GWBGE source when it's available; otherwise keep the www/ in this project.

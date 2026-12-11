@@ -4405,7 +4405,13 @@
     }
     return tgt;
   }
+  const PV_VALID_CACHE = {};
   function pvValidComps(preset, size) {
+    const vk = preset + '|' + (size | 0);
+    if (PV_VALID_CACHE[vk]) return PV_VALID_CACHE[vk];
+    return (PV_VALID_CACHE[vk] = pvValidCompsRaw(preset, size));
+  }
+  function pvValidCompsRaw(preset, size) {
     const t = pvRoleTargets(preset, size);
     const comps = pvCompositions(preset, size);
     const ok = comps.filter(c => (!t.healers || pvCount(c, k => pvRoleOf(k) === 'healer') === t.healers) && (!t.protectors || pvCount(c, k => pvRoleOf(k) === 'protector') === t.protectors));
@@ -4667,10 +4673,13 @@
   const CORE_PRESETS = ['Balanced Hero Team','Discordway','Hex Pressure','Physical Frontline','Tanky Protection','Custom'];
   const MORE_PRESETS = ['Mesmerway','SoS Spirit Rush','Smiteway','Dervish Mysticway','Monk Heavy Defense','Patchwork Hexway','Dual Gust','Dual Mesmer Strike','Disenchant Strike','Keystone Discordway','Dual Melee Support','Gust Smite Support','Minion Bombers','Frontline Balanced'];
 
+  const SPN_CACHE = new Map(); // preset|size -> the scaled needs (static data, so computed once)
   function scaledPresetNeeds(preset, size) {
     const base = TEAM_NEED_PRESETS[preset];
     if (!base) return null;
     const n = Math.max(1, size | 0);
+    const spnKey = preset + '|' + n;
+    if (SPN_CACHE.has(spnKey)) return JSON.parse(SPN_CACHE.get(spnKey));
     const tn = JSON.parse(JSON.stringify(base));
     const scale = (v, minV) => {
       if (!v) return 0;
@@ -4731,16 +4740,31 @@
       // Hex / condition removal: identity bars keep their removal skills when the need is on, so the minimum over
       // every composition is what each press can promise.
       if (DB && DB.all) {
-        const FLAG_PRED = { hex_removal: isTeamHexRemoval, condition_removal: isTeamCondRemoval };
-        const has = (k, flag) => { const v = PV.ids[k]; return !!(v && v.bar.some(nm => { const x = DB.all.find(q => q.n === nm); return x && x.f && (FLAG_PRED[flag] ? FLAG_PRED[flag](x) : x.f.has(flag)); })); };
+        // 12-11 speed: each identity's removal flags are looked up once (pvHasFlag), and each minimum is computed once.
+        // The wider style seats give up to a few thousand compositions, and a lookup per skill per composition froze
+        // the app for seconds on a phone when a style was tapped.
         const comps = pvValidComps(preset, n);
-        const minFlag = flag => comps.length ? Math.min(...comps.map(c => c.filter(k => k && has(k, flag)).length)) : 0;
+        const minFlag = flag => { let m = Infinity; for (const c of comps) { let k = 0; for (const id of c) if (id && pvHasFlag(id, flag)) k++; if (k < m) m = k; } return comps.length ? m : 0; };
         const openSeats = (pvSeats(preset, n) || []).filter(st => st[0] === 'o').length;
-        if ((tn.hexRemoval | 0) > minFlag('hex_removal') + openSeats) tn.hexRemoval = minFlag('hex_removal') + openSeats;
-        if ((tn.condRemoval | 0) > minFlag('condition_removal') + openSeats) tn.condRemoval = minFlag('condition_removal') + openSeats;
+        const hexMin = minFlag('hex_removal') + openSeats, condMin = minFlag('condition_removal') + openSeats;
+        if ((tn.hexRemoval | 0) > hexMin) tn.hexRemoval = hexMin;
+        if ((tn.condRemoval | 0) > condMin) tn.condRemoval = condMin;
       }
     }
+    if (DB && DB.all) SPN_CACHE.set(spnKey, JSON.stringify(tn));
     return tn;
+  }
+  const PV_FLAG_CACHE = new Map();
+  function pvHasFlag(k, flag) {
+    const key = k + '|' + flag;
+    let v = PV_FLAG_CACHE.get(key);
+    if (v === undefined) {
+      const FLAG_PRED = { hex_removal: isTeamHexRemoval, condition_removal: isTeamCondRemoval };
+      const id = PV.ids[k];
+      v = !!(id && id.bar.some(nm => { const x = DB.all.find(q => q.n === nm); return x && x.f && (FLAG_PRED[flag] ? FLAG_PRED[flag](x) : x.f.has(flag)); }));
+      PV_FLAG_CACHE.set(key, v);
+    }
+    return v;
   }
   function planRolesForSize(size, settings, spec, R) {
     const preset = (settings && settings.teamNeeds && settings.teamNeeds.preset) || 'Custom';

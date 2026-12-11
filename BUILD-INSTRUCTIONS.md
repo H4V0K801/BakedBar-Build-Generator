@@ -1,6 +1,6 @@
-# Build BakedBar 420.69.45 (signed AAB)
+# Build BakedBar 420.69.46 (signed AAB)
 
-Hand this file, `BakedBar-420.69.45-project.zip` and `BakedBar-upload-key.zip` to the build environment.
+Hand this file, `BakedBar-420.69.46-project.zip` and `BakedBar-upload-key.zip` to the build environment.
 
 ## Needs
 - Node 20+ and npm
@@ -16,25 +16,28 @@ Hand this file, `BakedBar-420.69.45-project.zip` and `BakedBar-upload-key.zip` t
    ```
    BAKEDBAR_KEYS_DIR=../keys BUNDLETOOL_JAR=/path/to/bundletool-all-1.18.3.jar bash scripts/build-release.sh
    ```
-   The original GWBGE source isn't needed. The script says "GWBGE source not found; using the www/ folder in this project" and keeps going. `patch-www.js` then prints "www already patched for 420.69.41; nothing to do." and `patch-generator.js` prints "www already has the 420.69.42 generator; nothing to do." All three are expected: the `www/` in this zip is already fully patched. (The patch scripts name 420.69.42 because that is when they were written. The app itself says 420.69.45.)
-5. Output in `release/`: `BakedBar-420.69.45.aab` (upload this to Play), the `mapping.txt` file and a universal APK.
+   The original GWBGE source isn't needed. The script says "GWBGE source not found; using the www/ folder in this project" and keeps going. `patch-www.js` then prints "www already patched for 420.69.41; nothing to do." and `patch-generator.js` prints "www already has the 420.69.42 generator; nothing to do." All three are expected: the `www/` in this zip is already fully patched. (The patch scripts name 420.69.42 because that is when they were written. The app itself says 420.69.46.)
+5. Output in `release/`: `BakedBar-420.69.46.aab` (upload this to Play), the `mapping.txt` file and a universal APK.
 
 If you have no bundletool, run only up to the AAB: after step 3, `node scripts/patch-www.js && node scripts/patch-generator.js && npx cap sync android`, then remove the Cordova `<access>` the same way build-release.sh does, then `cd android && ./gradlew bundleRelease` with the four `BAKEDBAR_*` signing variables set from KEYSTORE_INFO.txt.
 
 ## Checks before upload
-- versionCode 4206945, versionName 420.69.45 (must be higher than any build already uploaded to Play)
+- versionCode 4206946, versionName 420.69.46 (must be higher than any build already uploaded to Play)
 - Merged manifest has exactly three permissions, all added by the Play Billing Library: `com.android.vending.BILLING`, `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` (plus AndroidX's signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`). Anything else is a mistake.
 - `capacitor.plugins.json` doesn't need to list TipJar. It's a local plugin registered in `MainActivity`.
 
-## What's new in 420.69.45 (web code only, no new native code or permissions)
-- Reset turns every Team Need off and every slot to Random. Compact 3/3 counts on the Team Needs rows. Minions, Spirits, Healer/Protector secondaries and the styles' flexible seats now vary between Generates. Details in `CHANGES.md`.
+## What's new in 420.69.46 (web code only, no new native code or permissions)
+- Fixes the freeze when tapping a style (Discordway took 24 seconds on a phone-speed CPU, now under 0.2 seconds). Details in `CHANGES.md`.
 - To confirm you have the newest zip, run these from `bakedbar/`. Each should print `1`:
   ```
-  grep -c "versionCode 4206945" android/app/build.gradle
-  grep -c "function fillNeedSeatCores" www/engine.js
+  grep -c "versionCode 4206946" android/app/build.gradle
+  grep -c "PV_FLAG_CACHE = new Map" www/engine.js
   grep -c "2867 ideas" www/data/ideas.js
   ```
-- Tested on this exact code: smoke test 45 of 45, the Team Needs screen and Reset checks, all 19 styles met every need at party sizes 4, 6 and 8. It has not been compiled into an AAB yet, because the Android SDK isn't available where it was prepared.
+- Tested on this exact code: style tap timing at 6x CPU slowdown, smoke test 45 of 45, the Team Needs screen and Reset checks. It has not been compiled into an AAB yet, because the Android SDK isn't available where it was prepared.
+
+## Also in this build from 420.69.45 (web code only)
+- Reset turns every Team Need off and every slot to Random. Compact 3/3 counts on the Team Needs rows. Minions, Spirits, Healer/Protector secondaries and the styles' flexible seats now vary between Generates. Details in `CHANGES.md`.
 
 ## Also in this build from 420.69.44 (web code only)
 - Team Needs fixes and three new needs (Damage Protection, Healing Support, Team Combos). Settings save as you change them.
