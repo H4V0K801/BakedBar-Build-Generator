@@ -4315,10 +4315,24 @@
   const PV_TWICE = new Set(['mystic', 'lightningSurge', 'keystoneMesmer', 'keystoneBomber', 'discordCommand', 'jaggedSupport']);
   const PV_BOMBERS = new Set(['discordBomber', 'keystoneBomber', 'spawnBomber', 'jaggedSupport']);
   function pvSizeKey(n) { return n <= 4 ? '4' : (n <= 6 ? '6' : '8'); }
+  // 12-11 variety: a style's flexible seat ('f') draws from every catalog build of the same kind (same primary and
+  // role; any minion bomber for a bomber seat), not only the two or three the style lists. Required seats ('r') keep
+  // the builds that define the style. The listed builds stay first, so the preview and default pick are unchanged.
+  const pvKind = k => { const x = I[k]; if (!x || !x.identityRole) return null; return x.identityRole === 'minion' ? 'minion' : x.primary + '|' + x.identityRole; };
+  let PV_BY_KIND = null;
+  function pvWiden(list) {
+    if (!PV_BY_KIND) {
+      PV_BY_KIND = new Map();
+      Object.keys(PV.ids).forEach(k => { const kd = pvKind(k); if (!kd) return; if (!PV_BY_KIND.has(kd)) PV_BY_KIND.set(kd, []); PV_BY_KIND.get(kd).push(k); });
+    }
+    const out = list.slice();
+    list.forEach(k => (PV_BY_KIND.get(pvKind(k)) || []).forEach(j => { if (!out.includes(j)) out.push(j); }));
+    return out;
+  }
   function pvSeats(preset, size) {
     const P = PV.presets[preset]; if (!P) return null;
     const n = Math.max(1, size | 0);
-    return (P.sizes[pvSizeKey(n)] || []).slice(0, heroSlotCount(n));
+    return (P.sizes[pvSizeKey(n)] || []).slice(0, heroSlotCount(n)).map(st => (st[0] === 'f' && st[1] && st[1].length) ? [st[0], pvWiden(st[1])] : st);
   }
   // Elites the preset may repeat: its listed cores plus any elite two required single-option seats share
   // (e.g. the Scourge and Degeneration Mesmers both run Keystone Signet in Patchwork Hexway).
@@ -4355,7 +4369,7 @@
     const seats = pvSeats(preset, size) || [];
     const out = [];
     const rec = (j, acc) => {
-      if (out.length >= 5000) return;
+      if (out.length >= 20000) return;
       if (j === seats.length) { if (pvCompOK(preset, acc)) out.push(acc.slice()); return; }
       const st = seats[j];
       if (st[0] === 'o' || !st[1] || !st[1].length) { acc.push(null); rec(j + 1, acc); acc.pop(); return; }
@@ -4516,70 +4530,70 @@
   }
   const TEAM_NEED_PRESETS = {
     'Balanced Hero Team': {
-      help: 'A general hero team. Always: Soul Twisting Prot and a Mesmer (Visions of Regret or Energy Surge). Larger parties add Blood is Power, a healer (Unyielding Aura Monk or SoS Resto) and a Signet of Spirits support, plus two open slots for your damage mix. In a 4-member party the third seat is a Signet of Spirits support. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A general hero team. Always: Soul Twisting Prot and a Mesmer (Visions of Regret or Energy Surge). Larger parties add Blood is Power, a healer (Unyielding Aura Monk or SoS Resto) and a Signet of Spirits support, plus two open slots for your damage mix. In a 4-member party the third seat is a Signet of Spirits support. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 0, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 1,
       damage: { physical: 0, caster: 2, conditions: 0, spirits: 2, minions: 0 },
       advanced: { interrupts: 3, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 1 },
       heroAI: true, favorAoe: true
     },
     'Discordway': {
-      help: 'Three Discord Necromancers are always in: Life Resto, Curses Resto, and a third Discord bar (minion bomber or minionless Explosion). Larger parties add two Mesmers (Panic, Energy Surge, Visions of Regret, Ineptitude, Fevered Dreams or a Keystone bomber), a Ritualist support and a healer or Blood is Power. Soul Twisting Prot is never paired with a minion bomber. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'Three Discord Necromancers are always in: Life Resto, Curses Resto, and a third Discord bar (minion bomber or minionless Explosion). Larger parties add two Mesmers (Panic, Energy Surge, Visions of Regret, Ineptitude, Fevered Dreams or a Keystone bomber), a Ritualist support and a healer or Blood is Power. Soul Twisting Prot is never paired with a minion bomber. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 0, protectors: 0, hardRes: 0, condRemoval: 2, hexRemoval: 1,
       damage: { physical: 0, caster: 1, conditions: 1, spirits: 0, minions: 0 },
       advanced: { interrupts: 1, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 0 },
       heroAI: true, favorAoe: false
     },
     'Hex Pressure': {
-      help: 'Hex and shutdown pressure. Always: an Ineptitude Mesmer and a Curses Discord hexer. Larger parties add a second Mesmer (Visions of Regret, Panic or Energy Surge), an Unyielding Aura Monk or Blood is Power, Soul Twisting Prot or SoS Splinter, another backline bar and one open slot. In a 4-member party the third seat rotates between Soul Twisting Prot, Visions of Regret, a SoS bar and a Keystone bomber. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'Hex and shutdown pressure. Always: an Ineptitude Mesmer and a Curses Discord hexer. Larger parties add a second Mesmer (Visions of Regret, Panic or Energy Surge), an Unyielding Aura Monk or Blood is Power, Soul Twisting Prot or SoS Splinter, another backline bar and one open slot. In a 4-member party the third seat rotates between Soul Twisting Prot, Visions of Regret, a SoS bar and a Keystone bomber. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 0, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 2,
       damage: { physical: 0, caster: 2, conditions: 0, spirits: 2, minions: 0 },
       advanced: { interrupts: 3, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 1 },
       heroAI: true, favorAoe: true
     },
     'Physical Frontline': {
-      help: 'A support package for a melee player. Always: SoS Splinter and Soul Twisting Prot. Larger parties add an Unyielding Aura Monk, Blood is Power or SoS Resto, two shutdown Mesmers and one open slot. A 4-member party adds Blood is Power or an Unyielding Aura Monk. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A support package for a melee player. Always: SoS Splinter and Soul Twisting Prot. Larger parties add an Unyielding Aura Monk, Blood is Power or SoS Resto, two shutdown Mesmers and one open slot. A 4-member party adds Blood is Power or an Unyielding Aura Monk. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 0, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 0,
       damage: { physical: 0, caster: 1, conditions: 0, spirits: 2, minions: 0 },
       advanced: { interrupts: 2, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 0 },
       heroAI: true, favorAoe: false
     },
     'Tanky Protection': {
-      help: 'A sturdy backline. Always: an Unyielding Aura Monk healer and Soul Twisting Prot. Larger parties add one Protection Monk, Blood is Power, a SoS bar and two Mesmers. Never two Protection Monks. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A sturdy backline. Always: an Unyielding Aura Monk healer and Soul Twisting Prot. Larger parties add one Protection Monk, Blood is Power, a SoS bar and two Mesmers. Never two Protection Monks. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 1,
       damage: { physical: 0, caster: 1, conditions: 0, spirits: 2, minions: 0 },
       advanced: { interrupts: 1, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 0 },
       heroAI: true, favorAoe: false
     },
     'Mesmerway': {
-      help: 'A Mesmer-heavy hero team. Always: Soul Twisting Prot, Blood is Power, Energy Surge, Ineptitude, and Panic or a second Energy Surge (with resurrection). The last seats rotate between SoS Resto, Visions of Regret, an Unyielding Aura Monk and the resurrection Energy Surge. A 4-member party uses two Mesmers and a support bar. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A Mesmer-heavy hero team. Always: Soul Twisting Prot, Blood is Power, Energy Surge, Ineptitude, and Panic or a second Energy Surge (with resurrection). The last seats rotate between SoS Resto, Visions of Regret, an Unyielding Aura Monk and the resurrection Energy Surge. A 4-member party uses two Mesmers and a support bar. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 0, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 1,
       damage: { physical: 0, caster: 2, conditions: 0, spirits: 2, minions: 0 },
       advanced: { interrupts: 3, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 1 },
       heroAI: true, favorAoe: true
     },
     'SoS Spirit Rush': {
-      help: 'Channeling spirit pressure. Always: a Signet of Spirits damage bar and SoS Resto. Larger parties add Soul Twisting Prot, Blood is Power or an Unyielding Aura Monk, two Mesmers and another healer or SoS bar. Nature rituals are not used. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'Channeling spirit pressure. Always: a Signet of Spirits damage bar and SoS Resto. Larger parties add Soul Twisting Prot, Blood is Power or an Unyielding Aura Monk, two Mesmers and another healer or SoS bar. Nature rituals are not used. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 0, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 0,
       damage: { physical: 0, caster: 1, conditions: 0, spirits: 3, minions: 0 },
       advanced: { interrupts: 1, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 0 },
       heroAI: true, favorAoe: true
     },
     'Smiteway': {
-      help: 'Ray of Judgment smiting. Always: a Smiter (two in larger parties) and Soul Twisting Prot. Larger parties add Blood is Power, a Mesmer (Energy Surge or Panic), Ineptitude or Visions of Regret, and a SoS bar. Strength of Honor is not used. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'Ray of Judgment smiting. Always: a Smiter (two in larger parties) and Soul Twisting Prot. Larger parties add Blood is Power, a Mesmer (Energy Surge or Panic), Ineptitude or Visions of Regret, and a SoS bar. Strength of Honor is not used. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 0, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 1,
       damage: { physical: 0, caster: 2, conditions: 0, spirits: 2, minions: 0 },
       advanced: { interrupts: 1, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 0 },
       heroAI: true, favorAoe: true
     },
     'Dervish Mysticway': {
-      help: 'Wounding Strike Dervish heroes (two in larger parties, each with different flexible skills) with SoS Splinter and Soul Twisting Prot or Blood is Power. Larger parties add Blood is Power or an Unyielding Aura Monk and two Mesmers. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'Wounding Strike Dervish heroes (two in larger parties, each with different flexible skills) with SoS Splinter and Soul Twisting Prot or Blood is Power. Larger parties add Blood is Power or an Unyielding Aura Monk and two Mesmers. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 0, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 0,
       damage: { physical: 2, caster: 0, conditions: 0, spirits: 2, minions: 0 },
       advanced: { interrupts: 1, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 0 },
       heroAI: true, favorAoe: false
     },
     'Monk Heavy Defense': {
-      help: 'A defense-heavy backline. Always: an Unyielding Aura Monk healer, a Protection Monk and Soul Twisting Prot. Larger parties add an Energy Surge Mesmer, Blood is Power, Panic or Ineptitude, and one open slot. Never two Protection Monks. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A defense-heavy backline. Always: an Unyielding Aura Monk healer, a Protection Monk and Soul Twisting Prot. Larger parties add an Energy Surge Mesmer, Blood is Power, Panic or Ineptitude, and one open slot. Never two Protection Monks. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 0, hardRes: 0, condRemoval: 2, hexRemoval: 1,
       damage: { physical: 0, caster: 1, conditions: 0, spirits: 2, minions: 0 },
       advanced: { interrupts: 1, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 0 },
@@ -4587,63 +4601,63 @@
     },
     // NB-14 (420.69.39): nine new team presets (seats and bars in PV above).
     'Patchwork Hexway': {
-      help: 'A layered hex team: a Scourge Mesmer, a Degeneration Mesmer, Lightning Surge Elementalists, a Restore Condition Protection Monk and a Healing Burst Monk. Shutdown hexes soften foes while air damage and protection keep the party up. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A layered hex team: a Scourge Mesmer, a Degeneration Mesmer, Lightning Surge Elementalists, a Restore Condition Protection Monk and a Healing Burst Monk. Shutdown hexes soften foes while air damage and protection keep the party up. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 0, hardRes: 0, condRemoval: 2, hexRemoval: 1,
       damage: {physical: 0, caster: 3, conditions: 0, spirits: 0, minions: 0},
       advanced: {interrupts: 2, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 1},
       heroAI: true, favorAoe: true
     },
     'Dual Gust': {
-      help: 'A knockdown and shutdown team: two Gust Elementalists, a Domination Mesmer and a pair of high-burst melee heroes, backed by a Monk. Gust and Gale keep foes down while Shell Shock and Shock Arrow keep energy up. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A knockdown and shutdown team: two Gust Elementalists, a Domination Mesmer and a pair of high-burst melee heroes, backed by a Monk. Gust and Gale keep foes down while Shell Shock and Shock Arrow keep energy up. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 0,
       damage: {physical: 2, caster: 3, conditions: 0, spirits: 0, minions: 0},
       advanced: {interrupts: 1, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 1},
       heroAI: true, favorAoe: true
     },
     'Dual Mesmer Strike': {
-      help: 'A melee-led team: Avatar of Balthazar and hammer heroes in front, two Mesmers for shutdown and Energy Surge damage, and a Protection and Healing Burst Monk behind them. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A melee-led team: Avatar of Balthazar and hammer heroes in front, two Mesmers for shutdown and Energy Surge damage, and a Protection and Healing Burst Monk behind them. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 1, hardRes: 0, condRemoval: 2, hexRemoval: 0,
       damage: {physical: 3, caster: 2, conditions: 0, spirits: 0, minions: 0},
       advanced: {interrupts: 2, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 2},
       heroAI: true, favorAoe: false
     },
     'Disenchant Strike': {
-      help: 'A pressure team built around Air of Disenchantment: a debuffing Mesmer, a hammer Warrior, a Lightning Surge Elementalist and an Avatar of Balthazar Dervish, supported by healers and protectors. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A pressure team built around Air of Disenchantment: a debuffing Mesmer, a hammer Warrior, a Lightning Surge Elementalist and an Avatar of Balthazar Dervish, supported by healers and protectors. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 1,
       damage: {physical: 2, caster: 2, conditions: 0, spirits: 0, minions: 0},
       advanced: {interrupts: 2, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 2},
       heroAI: true, favorAoe: true
     },
     'Keystone Discordway': {
-      help: 'A Discord and minion team: Discord Necromancers with Command shouts, two signet Mesmers who detonate bone minions, and a Blood is Power healer behind them. Hexes, conditions and armor-ignoring minion blasts do the damage. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A Discord and minion team: Discord Necromancers with Command shouts, two signet Mesmers who detonate bone minions, and a Blood is Power healer behind them. Hexes, conditions and armor-ignoring minion blasts do the damage. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 0,
       damage: {physical: 0, caster: 1, conditions: 2, spirits: 0, minions: 0},
       advanced: {interrupts: 1, snares: 0, speed: 2, energy: 1, enchantmentRemoval: 1},
       heroAI: true, favorAoe: true
     },
     'Dual Melee Support': {
-      help: 'A support team for melee fighters: two signet Mesmers keep foes locked down, a Splinter Weapon Ritualist and a healer boost damage, a Blood is Power healer keeps energy up and a Soul Twisting protector shields the party. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A support team for melee fighters: two signet Mesmers keep foes locked down, a Splinter Weapon Ritualist and a healer boost damage, a Blood is Power healer keeps energy up and a Soul Twisting protector shields the party. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 2, protectors: 1, hardRes: 0, condRemoval: 1, hexRemoval: 0,
       damage: {physical: 2, caster: 1, conditions: 0, spirits: 1, minions: 0},
       advanced: {interrupts: 2, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 1},
       heroAI: true, favorAoe: false
     },
     'Gust Smite Support': {
-      help: 'A layered support team: a Ray of Judgment Monk, a Gust Ritualist with Splinter Weapon, a Mesmer for shutdown, a Blood is Power healer and a Soul Twisting protector. Smiting and Splinter Weapon add damage while spirits and protection keep the party alive. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A layered support team: a Ray of Judgment Monk, a Gust Ritualist with Splinter Weapon, a Mesmer for shutdown, a Blood is Power healer and a Soul Twisting protector. Smiting and Splinter Weapon add damage while spirits and protection keep the party alive. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 1, hardRes: 0, condRemoval: 1, hexRemoval: 0,
       damage: {physical: 1, caster: 2, conditions: 0, spirits: 0, minions: 0},
       advanced: {interrupts: 1, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 1},
       heroAI: true, favorAoe: false
     },
     'Minion Bombers': {
-      help: 'A minion team: a Spawning Power Ritualist and Jagged Bones Necromancers raise bone minions, enchant them and detonate them for armor-ignoring damage, supported by healers and Mesmer shutdown. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A minion team: a Spawning Power Ritualist and Jagged Bones Necromancers raise bone minions, enchant them and detonate them for armor-ignoring damage, supported by healers and Mesmer shutdown. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 0, hardRes: 0, condRemoval: 1, hexRemoval: 0,
       damage: {physical: 0, caster: 1, conditions: 0, spirits: 0, minions: 0},
       advanced: {interrupts: 1, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 0},
       heroAI: true, favorAoe: true
     },
     'Frontline Balanced': {
-      help: 'A classic balanced party: an Axe Warrior and a Hammer Warrior up front, a Ranger and a Fire Elementalist for damage and interrupts, a Domination Mesmer for shutdown, and a Monk to heal and protect. Each Generate draws the flexible seats and the flexible skills inside each bar anew.',
+      help: 'A classic balanced party: an Axe Warrior and a Hammer Warrior up front, a Ranger and a Fire Elementalist for damage and interrupts, a Domination Mesmer for shutdown, and a Monk to heal and protect. Each Generate draws the flexible seats anew (from every build of the same kind, not only the ones named here), plus the flexible skills and often the secondary inside each build.',
       healers: 1, protectors: 1, hardRes: 0, condRemoval: 1, hexRemoval: 0,
       damage: {physical: 3, caster: 2, conditions: 0, spirits: 0, minions: 0},
       advanced: {interrupts: 3, snares: 0, speed: 0, energy: 1, enchantmentRemoval: 1},
@@ -4829,12 +4843,20 @@
     const ids = presetIdentityQueue(preset, spec.length, seed, settings && settings.teamNeeds);
     if (!ids.length) return spec;
     const taken = new Set();
+    // 12-11 variety: on a Generate (seeded), a style build may run one of its listed alternate secondaries (about
+    // half the time), so the same build is not always the same pair. Skills the new secondary can't use are dropped.
+    const RA = seed == null ? null : rng((Number(seed) ^ 0x68e31da4) >>> 0);
     const assign = (i, ident) => {
       const x = spec[i];
       // NB-14: only a user-picked / locked secondary is kept; a preset-stamped one follows the identity drawn this press.
       const userSec = x.profSource === 'user' || x.profLocked || x.buildLocked;
+      let identSec = ident.secondary;
+      if (RA && !userSec && !slotProfChosen(x) && !x.profLocked && RA() < 0.5) {
+        const alts = (ident.alts || []).filter(p => p && p[0] === ident.primary && p[1] && p[1] !== ident.primary);
+        if (alts.length) identSec = alts[Math.floor(RA() * alts.length)][1];
+      }
       const pair = (x.primary === ident.primary && userSec) ? [ident.primary, (x.secondary && x.secondary !== 'Random' && x.secondary !== ident.primary) ? x.secondary : ident.secondary]
-        : [ident.primary, ident.secondary];
+        : [ident.primary, identSec];
       if (pair[0] === pair[1]) pair[1] = (ident.alts && ident.alts[0] && ident.alts[0][1] !== pair[0]) ? ident.alts[0][1] : 'Mesmer';
       if (!slotProfChosen(x) && !x.profLocked) {
         x.primary = pair[0];
@@ -4853,6 +4875,11 @@
         return !sk || !sk.v;
       });
       x.forcedBar = stripPve(ident.forcedBar && ident.forcedBar.length ? ident.forcedBar : ident.mustSkills);
+      if (identSec !== ident.secondary && x.secondary === identSec) {
+        // alternate secondary: keep only the skills this pair can use (the bar's own and Common ones)
+        const pr = (typeof DB !== 'undefined' && DB && DB.all) ? (n => { const k = DB.all.find(q => q.n === n); return !k || k.p === x.primary || k.p === x.secondary || k.p === 'Common'; }) : (() => true);
+        x.forcedBar = x.forcedBar.filter(pr);
+      }
       x.mustSkills = x.forcedBar.slice();
       if (ident.preferred && !(x.prefSource === 'user' || x._userPref) && (!x.preferred || x.profSource !== 'user')) { x.preferred = ident.preferred; x.prefSource = 'preset'; x._userPref = false; } // NB-11 fix 6: never over a user pick
       if (ident.minAttrs) x.minAttrs = Object.assign({}, ident.minAttrs);
@@ -4922,8 +4949,10 @@
   }
   // Fill requested role/build counts from user-picked compatible slots first (respecting
   // an explicit Role picker), then from random slots. Counts stay exact: no extras.
-  function assignCountNeeds(spec, settings) {
+  function assignCountNeeds(spec, settings, seed) {
     spec = (spec || []).map(x => Object.assign({}, x));
+    // 12-11 variety: a seeded draw so each Generate can rotate the backline Monk secondaries (none = fixed order).
+    const R = seed == null ? null : rng((Number(seed) ^ 0x2545f491) >>> 0);
     const tn = (settings && settings.teamNeeds) || {};
     const mins = (settings && settings.minimums) || {};
     const mmNeed = Math.max((tn.damage && tn.damage.minions) | 0, mins.minionMasters | 0);
@@ -4941,8 +4970,8 @@
           if (force && !slotProfChosen(x) && !x.profLocked) {
             if (x.primary === 'Random' || !x.primary || x.profSource !== 'user') {
               x.primary = 'Necromancer';
-              if (x.secondary === 'Random' || !x.secondary) x.secondary = 'Ritualist';
-              if (x.secondary === x.primary) x.secondary = 'Ritualist';
+              // 12-11 variety: the secondary stays Random, so the minion build drawn later picks one of its own.
+              if (!x.secondary || x.secondary === x.primary) x.secondary = 'Random';
               if (x.profSource !== 'user') x.profSource = 'preset';
             } else if (x.primary !== 'Necromancer' && (x.secondary === 'Random' || !x.secondary)) {
               x.secondary = 'Necromancer';
@@ -4953,17 +4982,19 @@
           if (!canUseDeathMagicProf(x)) {
             if (x.profLocked || slotProfChosen(x)) continue;
             x.primary = 'Necromancer';
-            if (x.secondary === 'Random' || x.secondary === 'Necromancer' || !x.secondary) x.secondary = 'Ritualist';
+            if (x.secondary === 'Necromancer' || !x.secondary) x.secondary = 'Random';
             if (x.profSource !== 'user') x.profSource = 'preset';
           }
-          x.identity = x.identity || 'minion';
+          // 12-11 variety: a minion need seat no longer stamps one Bone Fiend core. applyIdeas draws one of the
+          // library's minion builds for it, and fillNeedSeatCores gives a seat with no idea one of several MM cores.
+          if (!x.identity) x._needSeat = 'minion';
           x.identityRole = x.identityRole || 'minion';
           if (!x.requestedRole || x.requestedRole === 'any' || x.roleSource !== 'user') {
             x.requestedRole = 'minion';
             if (x.roleSource !== 'user') x.roleSource = 'preset';
           }
           if (!x.preferred || x.profSource !== 'user') x.preferred = 'Death Magic';
-          if (!x.mustSkills || !x.mustSkills.length) x.mustSkills = ['Animate Bone Minions','Animate Bone Fiend','Blood of the Master'];
+          if (x.identity && (!x.mustSkills || !x.mustSkills.length)) x.mustSkills = ['Animate Bone Minions','Animate Bone Fiend','Blood of the Master'];
           have++;
         }
       };
@@ -4972,7 +5003,7 @@
       // Then random / preset slots.
       take((x) => !userPicked(x) && !x.profLocked, true);
     }
-    spec = assignMonkBackline(spec, settings);
+    spec = assignMonkBackline(spec, settings, R);
     return assignDamageMixAndSpirits(spec, settings);
   }
   function assignDamageMixAndSpirits(spec, settings) {
@@ -5008,14 +5039,14 @@
     forceRole('caster', ((tn.damage || {}).caster) | 0, 'Elementalist', 'Mesmer');
     const spiritNeed = ((tn.damage || {}).spirits) | 0;
     if (spiritNeed > 0) {
-      let have = spec.filter(x => x && (x.identity === 'spirits' || x.identity === 'sos' || x.identity === 'st_prot' || x.identity === 'communing' || x.identity === 'channeling' || x.mustElite === 'Soul Twisting' || x.mustElite === 'Signet of Spirits' || (x.identity && String(x.identity).indexOf('sos') === 0))).length;
+      let have = spec.filter(x => x && (x._needSeat === 'spirits' || x.identity === 'spirits' || x.identity === 'sos' || x.identity === 'st_prot' || x.identity === 'communing' || x.identity === 'channeling' || x.mustElite === 'Soul Twisting' || x.mustElite === 'Signet of Spirits' || (x.identity && String(x.identity).indexOf('sos') === 0))).length;
       for (let i = 0; i < spec.length && have < spiritNeed; i++) {
         const x = spec[i];
         if (i === 0) continue; // slot 1 is the player
         if (!x || x.buildLocked || reserved(x) || userRoleBlocks(x, 'support')) continue;
         if (!(typeof slotProfChosen === 'function' && slotProfChosen(x)) && !x.profLocked && x.profSource !== 'user' && (x.primary === 'Random' || !x.primary || x.primary === 'Ritualist')) {
           x.primary = 'Ritualist';
-          if (!x.secondary || x.secondary === 'Random' || x.secondary === 'Ritualist') x.secondary = 'Necromancer';
+          if (!x.secondary || x.secondary === 'Ritualist') x.secondary = 'Random'; // 12-11 variety: the spirit build picks it
           x.profSource = 'preset';
         } else if (x.primary === 'Ritualist' || x.secondary === 'Ritualist') {
           /* already compatible */
@@ -5023,8 +5054,9 @@
           x.secondary = 'Ritualist';
         } else continue;
         if (x.primary !== 'Ritualist' && x.secondary !== 'Ritualist') continue;
-        x.identity = x.identity || 'spirits';
-        if (!x.mustSkills || !x.mustSkills.length) x.mustSkills = ['Signet of Spirits', 'Bloodsong', 'Pain'];
+        // 12-11 variety: a spirit need seat draws a spirit build (library idea or one of several spirit cores) later,
+        // instead of always Signet of Spirits + Bloodsong + Pain.
+        if (!x.identity && !(x.mustSkills && x.mustSkills.length)) x._needSeat = 'spirits';
         if (!x.requestedRole || x.requestedRole === 'any' || x.roleSource !== 'user') {
           x.requestedRole = 'support';
           if (x.roleSource !== 'user') x.roleSource = 'preset';
@@ -5050,7 +5082,7 @@
     if ((slotProfChosen(x) || x.profLocked) && x.primary && x.primary !== 'Random' && x.primary !== 'Monk') return false;
     return true;
   }
-  function assignMonkBackline(spec, settings) {
+  function assignMonkBackline(spec, settings, R) {
     spec = (spec || []).map(x => Object.assign({}, x));
     const tn = (settings && settings.teamNeeds) || {};
     const force = (role, need, preferred) => {
@@ -5070,8 +5102,11 @@
           // in exact Healers/Protectors setups. Rotate through role-fitting secondaries no other Monk in the party uses.
           if (!x.secondary || x.secondary === 'Random' || x.secondary === 'Monk') {
             const usedSec = new Set(spec.filter(y => y && y !== x && y.primary === 'Monk').map(y => y.secondary));
-            const order = role === 'protector' ? ['Mesmer', 'Ritualist', 'Paragon', 'Elementalist', 'Necromancer']
+            let order = role === 'protector' ? ['Mesmer', 'Ritualist', 'Paragon', 'Elementalist', 'Necromancer']
               : ['Elementalist', 'Mesmer', 'Ritualist', 'Necromancer', 'Ranger', 'Paragon'];
+            // 12-11 variety: start the rotation at a random secondary each Generate, so the first healer is not always Mo/E.
+            // A Mo/Rt healer can drift onto Restoration Magic and stop counting as a Healer, so Ritualist is never a healer's first pick.
+            if (R) { const starts = order.map((q, j) => j).filter(j => !(role === 'healer' && order[j] === 'Ritualist')); const k = starts[Math.floor(R() * starts.length)]; order = order.slice(k).concat(order.slice(0, k)); }
             x.secondary = order.find(q => !usedSec.has(q)) || order[0];
           }
           if (x.secondary === x.primary) x.secondary = 'Mesmer';
@@ -6695,7 +6730,7 @@
   // v420.69.42: a preset's community bar is a starting point, not the bar. Keep its elite and three of its other
   // skills (a different three each Generate) as must-haves and build the rest fresh.
   function loosenPresetBar(x, R) {
-    if (!x || x.buildLocked || !x.forcedBar || x.forcedBar.length < 8) return x;
+    if (!x || x.buildLocked || !x.forcedBar || x.forcedBar.length < 5) return x;
     const names = x.forcedBar.slice();
     const sk = n => (DB && DB.all) ? DB.all.find(y => y.n === n) : null;
     const el = names.find(n => { const k = sk(n); return k && k.e; }) || x.mustElite || null;
@@ -7895,7 +7930,7 @@
     const uaPresetNotes = [];
     if (rerollOnly == null) {
       spec = applyPresetIdentities(spec, settings, seed == null ? Date.now() : seed);
-      spec = assignCountNeeds(spec, settings);
+      spec = assignCountNeeds(spec, settings, seed == null ? Date.now() : seed);
       spec = assignPhysKindNeeds(spec, settings, userPins);
       spec = assignForceUASlots(spec, settings); // [req 8]
       uaPresetNotes.push(...(spec._uaNotes || []));
@@ -7920,6 +7955,7 @@
     spec.forEach((x, i) => { if (secUnlocked[i]) x._secUnlocked = true; });
     if (rerollOnly == null) spec = markSoftBackline(spec, settings, R, priRandom, secUnlocked); // NB-11 fix 2
     spec = applyIdeas(spec, settings, R, rerollOnly, prev, opts); // v420.69.42 build-idea library
+    spec = fillNeedSeatCores(spec, R); // 12-11 variety: Minions / Spirits seats that drew no idea
     const allegiance = (prev && prev.allegiance) ? prev.allegiance : (R() < 0.5 ? 'L' : 'K');
     const poolAlt = [];
     let members = spec.map((x, i) => {
@@ -8364,7 +8400,7 @@
     const uaPresetNotesC = [];
     if (!(prev && prev.reroll != null)) {
       spec = applyPresetIdentities(spec, settings, seed == null ? Date.now() : seed);
-      spec = assignCountNeeds(spec, settings);
+      spec = assignCountNeeds(spec, settings, seed == null ? Date.now() : seed);
       spec = assignPhysKindNeeds(spec, settings, userPins);
       spec = assignForceUASlots(spec, settings); // [req 8] classic path too
       uaPresetNotesC.push(...(spec._uaNotes || []));
@@ -8373,6 +8409,7 @@
     // A single-member re-roll keeps every member's drawn professions; otherwise Random fields are drawn now.
     spec = prev && prev.reroll != null && prev.members ? spec.map((x, i) => (isRandomSlot(x) && prev.members[i] ? Object.assign({}, x, { primary: prev.members[i].primary, secondary: prev.members[i].secondary, randomProfession: true }) : x)) : resolveRandomProfessions(spec, R, prev, settings);
     spec = applyDefaultPhysKinds(spec, settings);
+    spec = fillNeedSeatCores(spec, R); // 12-11 variety (classic path)
     let members = spec.map((x, i) => {
       if (x.buildLocked && prev && prev.members && prev.members[i] && (prev.members[i].bar || []).length === 8) {
         return cloneFrozen(prev.members[i]);
@@ -9318,6 +9355,65 @@
   // T2: with Ranger pets off (the default) an idea whose core uses pet skills is skipped and pet add-ons are left off,
   // the way a grip-line idea is skipped with the grip off: pet skills are only drawn with pets on (pool), so the bar
   // could not get Charm Animal or Comfort Animal, and the user asked for no pet skills.
+  // 12-11 variety: spirit skills in an idea's core (Signet of Spirits counts as a full spirit bar).
+  function ideaSpiritCount(I) {
+    if (I._sp == null) { const ks = I.core.map(n => DB && DB.all.find(q => q.n === n)).filter(Boolean); I._sp = ks.some(k => k.n === 'Signet of Spirits') ? SPIRIT_MIN : ks.filter(isSpiritSkill).length; }
+    return I._sp;
+  }
+  // One more spirit for a Spirits need seat whose idea has only 2: a spirit on a line the bar already uses, else any.
+  function extraSpiritFor(y, R) {
+    if (!DB || !DB.all) return null;
+    const have = new Set(y.mustSkills || []);
+    const lines = new Set((y.mustSkills || []).map(n => { const k = DB.all.find(q => q.n === n); return k && isSpiritSkill(k) ? k.realAttr : null; }).filter(Boolean));
+    const ok = k => k && !k.e && !k.v && isSpiritSkill(k) && !have.has(k.n) && (k.p === y.primary || k.p === y.secondary) && !isGenExcluded(k) && !BANNED.has(k.n);
+    let P = DB.all.filter(k => ok(k) && lines.has(k.realAttr));
+    if (!P.length) P = DB.all.filter(ok);
+    return P.length ? P[Math.floor(R() * P.length)].n : null;
+  }
+  // Need seats with no idea get one of several cores, so a Minions or Spirits count does not always build the same bar.
+  const MM_CORES = [
+    ['Animate Bone Fiend', 'Animate Bone Minions', 'Blood of the Master'],
+    ['Jagged Bones', 'Animate Bone Horror', 'Blood of the Master'],
+    ['Animate Flesh Golem', 'Animate Bone Horror', 'Blood of the Master'],
+    ['Animate Vampiric Horror', 'Animate Bone Minions', 'Blood of the Master'],
+    ['Animate Shambling Horror', 'Animate Bone Fiend', 'Infuse Condition'],
+    ["Verata's Aura", 'Animate Bone Horror', 'Animate Bone Minions'],
+    ['Death Nova', 'Animate Bone Minions', 'Animate Shambling Horror', 'Blood of the Master']
+  ];
+  const SPIRIT_CORES = [
+    ['Signet of Spirits', 'Bloodsong', 'Pain'],
+    ['Signet of Spirits', 'Agony', 'Anguish'],
+    ['Ritual Lord', 'Pain', 'Anguish', 'Shadowsong'],
+    ['Wanderlust', 'Earthbind', 'Dissonance'],
+    ['Soul Twisting', 'Shelter', 'Union', 'Displacement'],
+    ['Life', 'Recovery', 'Recuperation']
+  ];
+  function fillNeedSeatCores(spec, R) {
+    if (!Array.isArray(spec) || !DB || !DB.all) return spec;
+    const byName = n => DB.all.find(q => q.n === n);
+    const usedElites = new Set(spec.map(x => x && x.mustElite).filter(Boolean));
+    const usedCores = new Set();
+    return spec.map(x => {
+      if (!x || !x._needSeat || x.buildLocked || (x.mustSkills && x.mustSkills.length) || (x.forcedBar && x.forcedBar.length)) return x;
+      const list = x._needSeat === 'minion' ? MM_CORES : x._needSeat === 'spirits' ? SPIRIT_CORES : null;
+      if (!list) return x;
+      const fits = core => {
+        const ks = core.map(byName);
+        if (ks.some(k => !k || (k.v && !x.allowPveOnly) || !(k.p === x.primary || k.p === x.secondary || k.p === 'Common'))) return false;
+        if (ks.filter(k => k.e).length > 1) return false;
+        const el = ks.find(k => k.e);
+        return !(el && usedElites.has(el.n));
+      };
+      let opts = list.filter(c => fits(c) && !usedCores.has(c[0]));
+      if (!opts.length) opts = list.filter(fits);
+      if (!opts.length) return x;
+      const core = opts[Math.floor(R() * opts.length)];
+      usedCores.add(core[0]);
+      const el = core.map(byName).find(k => k && k.e);
+      if (el) usedElites.add(el.n);
+      return Object.assign({}, x, { mustSkills: core.slice(), mustElite: el ? el.n : (x.mustElite || null) });
+    });
+  }
   function applyIdeas(spec, settings, R, rerollOnly, prev, opts) {
     if (!IDEAS || !IDEAS.n || !Array.isArray(spec) || (settings && settings.ideas === false)) return spec;
     const skip = opts && opts._noIdea, gripOn = !(settings && settings.secMod === false), petsOn = !!(settings && settings.pets);
@@ -9339,11 +9435,17 @@
       if (want === 'utility') want = 'support';
       if (!want && x._softBackline) want = x._softBackline;
       if (!want && x.plannedRole === 'minion') want = 'minion';
+      // 12-11 variety: a Spirits need seat takes any idea built on spirits (any role); a Minions need seat takes
+      // minion ideas on the Death Magic line (an exact Minions count needs a real minion master).
+      const needSeat = x._needSeat || null;
+      if (needSeat === 'spirits') want = null;
       const secFixed = !x._secUnlocked && x.secondary && x.secondary !== RANDOM;
       const userLine = x.preferred && (x.prefSource === 'user' || x._userPref) ? x.preferred : null;
       const cands = [];
       for (const I of list) {
-        if (want ? I.role !== want : !IDEA_FREE_ROLES.has(I.role)) continue;
+        if (needSeat === 'spirits') { if (ideaSpiritCount(I) < 2) continue; }
+        else if (want ? I.role !== want : !IDEA_FREE_ROLES.has(I.role)) continue;
+        if (needSeat === 'minion' && !(I.line === 'Death Magic' || (!I.line && I.lines.includes('Death Magic')))) continue;
         if (kind && I.kind && I.kind !== kind) continue;
         if ((prevM && prevM._idea === I.id) || usedElites.has(I.elite) || (I.grip && !gripOn) || (I.pet && !petsOn)) continue; // T2: pet skills only with Ranger pets on
         if (secFixed && (x.secondary === 'None' ? !!I.X : !I.secs.includes(x.secondary))) continue;
@@ -9360,6 +9462,7 @@
       const extra = (I.extra[sec] || []).filter(e => (gripOn || !e.grip) && (petsOn || !e.pet)).map(e => e.n);
       usedElites.add(I.elite);
       const y = Object.assign({}, x, { secondary: sec, mustSkills: I.core.concat(extra), forcedBar: [], mustElite: I.elite, _idea: I.id, _ideaFill: I.fill.slice(), _secUnlocked: false });
+      if (needSeat === 'spirits' && ideaSpiritCount(I) < SPIRIT_MIN) { const add = extraSpiritFor(y, R); if (add) y.mustSkills = y.mustSkills.concat([add]); }
       if (!userLine) { y.preferred = I.line; y.prefSource = 'idea'; y._userPref = false; }
       if (!want) { y.requestedRole = I.role; y.roleSource = 'idea'; }
       return y;

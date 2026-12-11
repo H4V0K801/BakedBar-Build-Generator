@@ -268,7 +268,7 @@
     size = 8;
     slots = Array.from({ length: 8 }, emptySlot);
     if (slots[0]) slots[0].allowPveOnly = true;
-    teamNeeds = defaultNeeds(); // 12-11: Reset goes back to what a new install shows (Balanced Hero Team for 8)
+    teamNeeds = offNeeds(); // 12-11: Reset turns every Team Need off (style Custom); a new install still opens on Balanced Hero Team
     if ($('#secMod')) $('#secMod').checked = true;
     if ($('#heroLimits')) $('#heroLimits').checked = false;
     if ($('#pets')) $('#pets').checked = false;
@@ -349,8 +349,11 @@
     NEED_MIX.forEach(x => { teamNeeds.damage[x.key] = Math.min(teamNeeds.damage[x.key] | 0, size); });
     ADV_KEYS.forEach(k => { teamNeeds.advanced[k] = Math.min(teamNeeds.advanced[k] | 0, needMax(k)); });
   }
-  // The default a new install starts with, and what Reset goes back to: Balanced Hero Team sized for the party.
+  // The default a new install starts with: Balanced Hero Team sized for the party. Reset turns everything off instead.
   const DEFAULT_PRESET = 'Balanced Hero Team';
+  function offNeeds() {
+    return cloneNeeds({ preset: 'Custom', damage: {}, advanced: {}, heroAI: false, favorAoe: false });
+  }
   function defaultNeeds() {
     return cloneNeeds(Object.assign({ preset: DEFAULT_PRESET }, presetNeeds(DEFAULT_PRESET) || TEAM_NEED_PRESETS[DEFAULT_PRESET] || {}));
   }
@@ -416,12 +419,14 @@
     const max = group === 'damage' ? size : needMax(spec.key);
     const have = known && it ? it.have : null;
     const u = spec.unit || 'members';
-    const haveEl = have == null ? '' : `<span class="have" title="What the party has now">Have ${have}</span>`;
+    // UI: compact count (have/want, e.g. 3/3) instead of "Have N" + "Want"; off rows (want 0) show "has N".
+    // 12-11: an off row says "has N" so the party's count is never read as the setting (Spirits "2" beside a 0).
+    const haveEl = have == null ? '' : `<span class="have${val > 0 ? '' : ' has'}" title="Party has ${have}${val > 0 ? ' of ' + val : ''}">${val > 0 ? have + '/' + val : 'has ' + have}</span>`;
     const tag = (spec.exact ? 'Exact' : 'At least') + ' · ' + unitWord(u, 2);
     const open = openNeed === spec.key && known;
     return `<div class="req${val > 0 ? '' : ' off'}${open ? ' open' : ''}" data-need="${spec.key}"${known ? ` tabindex="0" role="button" aria-expanded="${open ? 'true' : 'false'}" title="Tap to see who covers this"` : ''}>
       <div class="req-main"><div><b>${esc(spec.label)}</b><span class="unit">${esc(tag)}</span></div>
-      <div class="stat">${needFlag(it)}${haveEl}<span class="want-lbl">Want</span>${stepperHTML(group, spec.key, val, max, spec.label)}</div></div>
+      <div class="stat">${needFlag(it)}${haveEl}${stepperHTML(group, spec.key, val, max, spec.label)}</div></div>
       <small class="req-hint">${esc(spec.hint)}</small>
       ${open ? needDetail(spec, it) : ''}</div>`;
   }
@@ -447,7 +452,7 @@
     const mix = $('#needMix');
     if (mix) mix.innerHTML = `<span class="lbl">Damage Mix <small>members</small></span><div class="mix-grid">${NEED_MIX.map(spec => {
       const it = itemOf(spec.key), val = teamNeeds.damage[spec.key] | 0;
-      return `<div class="mix-item${val > 0 ? '' : ' off'}"><span>${esc(spec.label)}</span><div class="stat">${needFlag(it)}${cov && it ? `<span class="have" title="What the party has now">Have ${it.have}</span>` : ''}${stepperHTML('damage', spec.key, val, size, spec.label)}</div></div>`;
+      return `<div class="mix-item${val > 0 ? '' : ' off'}"><span>${esc(spec.label)}</span><div class="stat">${needFlag(it)}${cov && it ? `<span class="have${val > 0 ? '' : ' has'}" title="Party has ${it.have}${val > 0 ? ' of ' + val : ''}">${val > 0 ? it.have + '/' + val : 'has ' + it.have}</span>` : ''}${stepperHTML('damage', spec.key, val, size, spec.label)}</div></div>`;
     }).join('')}</div>`;
     const adv = $('#needAdvReqs');
     if (adv) adv.innerHTML = NEED_ADV.map(spec => needRow(spec, 'advanced', teamNeeds.advanced[spec.key] | 0, itemOf(spec.key), !!cov)).join('');
@@ -521,12 +526,7 @@
     }
     window.__applyTeamNeeds = function (spec) {
       if (spec === 'zero') {
-        teamNeeds = cloneNeeds({
-          preset: 'Custom', healers: 0, protectors: 0, hardRes: 0, forceUA: 0, condRemoval: 0, hexRemoval: 0,
-          damage: { physical: 0, caster: 0, conditions: 0, spirits: 0, minions: 0 },
-          advanced: {},
-          heroAI: false, favorAoe: false
-        });
+        teamNeeds = offNeeds();
       } else if (spec && typeof spec === 'object') {
         teamNeeds = cloneNeeds(Object.assign({}, teamNeeds, spec));
       }

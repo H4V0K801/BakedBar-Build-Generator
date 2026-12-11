@@ -986,3 +986,24 @@ body{padding-top:env(safe-area-inset-top,0px);padding-left:env(safe-area-inset-l
 .help-more summary::-webkit-details-marker{display:none}
 .help-more .more-lnk{color:var(--gold2, #f0d38a);font-size:11px;text-decoration:underline;margin-left:4px;white-space:nowrap}
 .help-more[open] .more-lnk{display:none}
+
+/* ===== UI patch: compact have/want count (3/3) and keep Team Needs rows inside their borders on narrow screens ===== */
+.adv-needs,
+#needReqs,
+.reqs,
+.req,
+.req-main > div:first-child{box-sizing:border-box;min-width:0;max-width:100%}
+.req-main{flex-wrap:wrap;row-gap:4px}
+.req .have,.mix-item .have{font-variant-numeric:tabular-nums;white-space:nowrap}
+.req-main > div:first-child{flex:1 1 auto}
+.req .stat{max-width:100%}
+.mix-item{min-width:0}
+.mix-item > span:first-child{min-width:0}
+@media (max-width:420px){
+  .req .stat,.mix-item .stat{gap:5px}
+  .req-main{column-gap:6px}
+  .adv-needs{padding-left:6px;padding-right:6px}
+}
+
+/* 12-11: an off row's party count reads "has 2", muted, so it is not taken for the setting */
+.req .have.has,.mix-item .have.has{color:var(--muted);font-weight:400;font-size:11px}

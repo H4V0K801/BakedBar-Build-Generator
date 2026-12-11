@@ -1,3 +1,18 @@
+# Next build (after 420.69.44): Reset, compact counts and more variety
+
+Not built yet. Web code only: no native code, permissions or Play settings changed.
+
+| Change | Where |
+|---|---|
+| **Reset turns everything off.** Every Team Needs count goes to 0, the style to Custom, Hero-AI-Friendly and Favor AoE off, and all 8 slots back to Random with no locks. In 420.69.44 Reset went to Balanced Hero Team, which asks for 2 Spirits. A new install still opens on Balanced Hero Team. | `www/app.js` (`offNeeds`, `resetGenerationSettings`) |
+| **Compact counts.** A row shows what the party has over your count, like 3/3, and keeps inside its border on narrow phones (from the developer's own copy of 420.69.44). A row set to 0 reads "has 2" in grey, so the party's count is never taken for the setting. | `www/app.js`, `www/styles.css` |
+| **Different minion masters.** A Minions count used to build the same Necromancer/Ritualist Bone Fiend + Bone Minions + Blood of the Master bar every time. It now draws one of the library's minion builds (any secondary they list), or one of 7 minion master cores (Jagged Bones, Flesh Golem, Vampiric Horror, Verata's Aura, Death Nova...). 8 Generates now give 4 to 8 profession pairs instead of 1. | `www/engine.js` (`assignCountNeeds`, `applyIdeas`, `fillNeedSeatCores`) |
+| **Different spirit builds.** A Spirits count used to be Signet of Spirits + Bloodsong + Pain about 9 times in 10. It now draws library spirit builds (Ritualist, Ranger, Mesmer...) or one of 6 spirit cores (Ritual Lord, Wanderlust, Soul Twisting, Restoration spirits...). Signet of Spirits now shows up about 1 time in 3. | `www/engine.js` |
+| **Monk secondaries rotate.** The first Healer was always Mo/E and the first Protector Mo/Me. The secondary now starts from a random one each Generate (Ritualist is never a Healer's first pick, since a Mo/Rt can drift onto Restoration). Met rates are unchanged. | `www/engine.js` (`assignMonkBackline`) |
+| **Styles vary more.** A style's flexible seats draw from every build of the same kind, not only the two or three named, and a style build runs one of its alternate secondaries about half the time. The builds that define each style are always there. Across the 19 styles, 6 Generates now show 8.5 different elites on average instead of 7.1. The style text says so. | `www/engine.js` (`pvSeats`, `applyPresetIdentities`, `loosenPresetBar`) |
+
+Tested on this code: all 19 styles met every need at party sizes 4, 6 and 8 (114 of 114, average team score 8.41 vs 8.42), every Team Need asked on its own was met as often as before, the Team Needs screen test and the new Reset check passed every check, the smoke test passed 45 of 45, and the Necromancer and Ritualist idea libraries scored exactly as before (lone idea bars are not touched).
+
 # BakedBar 420.69.44: Team Needs fixes and new needs
 
 versionCode 4206944 / versionName 420.69.44. Everything in 420.69.43 below is included. Web code only: no native code, permissions or Play settings changed. Found in a Team Needs deep dive at party sizes 4, 6 and 8 (all 19 styles, every single need, and edge cases).
