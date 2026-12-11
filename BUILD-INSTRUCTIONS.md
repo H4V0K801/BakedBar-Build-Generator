@@ -1,6 +1,6 @@
-# Build BakedBar 420.69.43 (signed AAB)
+# Build BakedBar 420.69.44 (signed AAB)
 
-Hand this file, `BakedBar-420.69.43-project.zip` and `BakedBar-upload-key.zip` to the build environment.
+Hand this file, `BakedBar-420.69.44-project.zip` and `BakedBar-upload-key.zip` to the build environment.
 
 ## Needs
 - Node 20+ and npm
@@ -16,24 +16,28 @@ Hand this file, `BakedBar-420.69.43-project.zip` and `BakedBar-upload-key.zip` t
    ```
    BAKEDBAR_KEYS_DIR=../keys BUNDLETOOL_JAR=/path/to/bundletool-all-1.18.3.jar bash scripts/build-release.sh
    ```
-   The original GWBGE source isn't needed. The script says "GWBGE source not found; using the www/ folder in this project" and keeps going. `patch-www.js` then prints "www already patched for 420.69.41; nothing to do." and `patch-generator.js` prints "www already has the 420.69.42 generator; nothing to do." All three are expected: the `www/` in this zip is already fully patched. (The patch scripts name 420.69.42 because that is when they were written. The app itself says 420.69.43.)
-5. Output in `release/`: `BakedBar-420.69.43.aab` (upload this to Play), the `mapping.txt` file and a universal APK.
+   The original GWBGE source isn't needed. The script says "GWBGE source not found; using the www/ folder in this project" and keeps going. `patch-www.js` then prints "www already patched for 420.69.41; nothing to do." and `patch-generator.js` prints "www already has the 420.69.42 generator; nothing to do." All three are expected: the `www/` in this zip is already fully patched. (The patch scripts name 420.69.42 because that is when they were written. The app itself says 420.69.44.)
+5. Output in `release/`: `BakedBar-420.69.44.aab` (upload this to Play), the `mapping.txt` file and a universal APK.
 
 If you have no bundletool, run only up to the AAB: after step 3, `node scripts/patch-www.js && node scripts/patch-generator.js && npx cap sync android`, then remove the Cordova `<access>` the same way build-release.sh does, then `cd android && ./gradlew bundleRelease` with the four `BAKEDBAR_*` signing variables set from KEYSTORE_INFO.txt.
 
 ## Checks before upload
-- versionCode 4206943, versionName 420.69.43 (must be higher than any build already uploaded to Play)
+- versionCode 4206944, versionName 420.69.44 (must be higher than any build already uploaded to Play)
 - Merged manifest has exactly three permissions, all added by the Play Billing Library: `com.android.vending.BILLING`, `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` (plus AndroidX's signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`). Anything else is a mistake.
 - `capacitor.plugins.json` doesn't need to list TipJar. It's a local plugin registered in `MainActivity`.
 
-## What's new in 420.69.43 (web code only, no new native code or permissions)
-- The final build-idea library (2,867 ideas, all tested on the final engine) and engine fixes E1 to E44. Details in `CHANGES.md`.
+## What's new in 420.69.44 (web code only, no new native code or permissions)
+- Team Needs fixes and three new needs (Damage Protection, Healing Support, Team Combos). Settings now save as you change them. Details in `CHANGES.md`.
 - To confirm you have the newest zip, run these from `bakedbar/`. Each should print `1`:
   ```
-  grep -c "versionCode 4206943" android/app/build.gradle
+  grep -c "versionCode 4206944" android/app/build.gradle
+  grep -c "function teamComboPairs" www/engine.js
   grep -c "2867 ideas" www/data/ideas.js
   ```
-- The app was smoke-tested headless (45 of 45 checks passed) and `npx cap sync android` was run on this exact code. It has not been compiled into an AAB yet, because the Android SDK isn't available where it was prepared.
+- Tested on this exact code: smoke test 45 of 45, Team Needs screen test 24 of 24, all 19 styles met every need at party sizes 4, 6 and 8, and the build-idea library 2,867 of 2,867. It has not been compiled into an AAB yet, because the Android SDK isn't available where it was prepared.
+
+## Also in this build from 420.69.43 (web code only)
+- The final build-idea library (2,867 ideas, all tested on the final engine) and engine fixes E1 to E44. Details in `CHANGES.md`.
 
 ## Also in this build from 420.69.42 (web code only, no new native code or permissions)
 - New bar generator and scoring in `www/engine.js`, plus `www/data/tags.js` (synergy tags for all 1,320 skills) and `www/data/ideas.js` (the build-idea library). The sources live in `web-overlay/generator/` and `scripts/patch-generator.js` copies them in. `tools/ideas/` holds the library's spec, checks and the script that builds `ideas.js`; none of it ships in the app.

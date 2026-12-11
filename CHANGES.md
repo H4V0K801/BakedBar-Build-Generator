@@ -1,6 +1,6 @@
-# Next build (after 420.69.43): Team Needs fixes and new needs
+# BakedBar 420.69.44: Team Needs fixes and new needs
 
-Not built yet. Web code only: no native code, permissions or Play settings changed. Found in a Team Needs deep dive at party sizes 4, 6 and 8 (all 19 styles, every single need, and edge cases).
+versionCode 4206944 / versionName 420.69.44. Everything in 420.69.43 below is included. Web code only: no native code, permissions or Play settings changed. Found in a Team Needs deep dive at party sizes 4, 6 and 8 (all 19 styles, every single need, and edge cases).
 
 | Change | Where |
 |---|---|
@@ -15,6 +15,8 @@ Not built yet. Web code only: no native code, permissions or Play settings chang
 | **New needs.** **Damage Protection** (protection spells, party blocks, Blind, Weakness, anti-melee hexes; skills), **Healing Support** (members of any profession with 2+ ally heals) and **Team Combos** (a setup on one member that another member cashes in, like a knockdown into Aftershock). | `www/engine.js`, `www/app.js` |
 | **Clearer rows.** Each row shows Have and Want, its unit (Exact or At least, members or skills), and a hint on its own line; rows set to 0 are compact but still show Have. Tap a row to see which members cover it (they are highlighted) and, when short, by how much and what to change. The status line names the needs that were missed and opens Advanced Needs when one of them is there. The More button names the chosen style, Hero-AI-Friendly and Favor AoE keep the chosen style, and the +/- buttons are read aloud with the row name. The style text is one line with "More about this style". | `www/app.js`, `www/index.html`, `www/styles.css` |
 | **Guide.** How to Use explains Have and Want, members and skills, the new needs, and the team score (an average out of 10, not N×10+20). | `www/index.html` |
+
+Tested on this code: smoke test 45 of 45, Team Needs screen test 24 of 24, all 19 styles met every need at party sizes 4, 6 and 8 (114 of 114 parties), and the build-idea library 2,867 of 2,867 with the same scores as 420.69.43.
 
 # BakedBar 420.69.43: final build-idea library and engine fixes
 
