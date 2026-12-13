@@ -2763,10 +2763,85 @@
       const weak = [...seen].filter(a => caps[a] != null).sort((a, b) => (w[b] || 0) - (w[a] || 0));
       for (const a of weak) attrs = raiseTo(attrs, a, caps[a]);
     }
+    // v420.69.47: spend what the caps above leave unspent (see spendRestAttrs).
+    if (SPEND_ALL) attrs = spendRestAttrs(m, bar, attrs);
 
     attrs = attrs.filter(x => x[1] > 0);
     attrs = enforceEliteAndScaledRanks(m, bar, attrs, w);
-    return enforceWeaponRank(m, bar, attrs, w);
+    attrs = enforceWeaponRank(m, bar, attrs, w);
+    // The elite and weapon checks can move points around; spend whatever they leave too.
+    return SPEND_ALL ? spendRestAttrs(m, bar, attrs.map(x => x.slice())).filter(x => x[1] > 0) : attrs;
+  }
+  // v420.69.47: never leave attribute points unspent. The solver's caps shape a bar (an idea line leads, a line one
+  // utility skill uses stops at 8, a weakly scaling line gets a scrap, an idea bar skips the primary attribute), but
+  // once every line sat at its cap the rest went unspent: a Discord N/R ended at Death Magic 12, Soul Reaping 11 with
+  // 26 points left, and an A/P idea bar left 66. This spends the rest one rank at a time, best-weighted line first
+  // (the bar's lines and the primary attribute), within the scoring's shape rules (rule 9 in rulePenalties), so a
+  // spend never costs score: a style's own maximum holds, no line passes the main line (a tie at 12 is fine), a side
+  // line that one non-elite skill uses stops at 9, and a line beyond the bar's 3 (or more skill) lines gets at most
+  // 3 spare points. It only adds points; it never moves any.
+  // While a Generate searches, SPEND_ALL is off, so the search picks exactly the bars it did before; the finished
+  // members are topped up once at the end (topUpAttrs). Everything else (a swap, a re-solve after an edit) spends all.
+  let SPEND_ALL = true;
+  function spendRestAttrs(m, bar, attrs) {
+    bar = (bar || []).filter(Boolean);
+    const list = (attrs || []).map(x => x.slice());
+    const spent = l => l.reduce((t, x) => t + (C.COST[x[1]] || 0), 0);
+    if (!m || spent(list) >= 200) return list;
+    const rankOf = (l, a) => { const e = l.find(x => x[0] === a); return e ? e[1] : 0; };
+    const allowed = allowedAttrs(m), w = attrWeights(m, bar), pa = PRIMARY[m.primary];
+    const cls = chooseWeapon(m, bar);
+    const weapon = (cls && ATTR_OF_WEAPON[cls] && allowed.has(ATTR_OF_WEAPON[cls])) ? ATTR_OF_WEAPON[cls] : null;
+    const il = (m._ideaLine) ? ideaLineFor(m, bar) : null;
+    const seen = new Set();
+    for (const s of bar) if (s.realAttr && allowed.has(s.realAttr)) seen.add(s.realAttr);
+    if (weapon) seen.add(weapon);
+    if (il) seen.add(il);
+    const bareW = weapon && !bar.some(s => s.realAttr === weapon || skillWeaponClass(s) === cls) ? weapon : null;
+    const pref = il || ((m.preferredMainAttr && allowed.has(m.preferredMainAttr) && m.preferredMainAttr !== bareW && (seen.has(m.preferredMainAttr) || m.preferredMainAttr === pa)) ? m.preferredMainAttr : null);
+    const leads = [pref, (m.preferredMainAttr && bar.some(s => s.realAttr === m.preferredMainAttr)) ? m.preferredMainAttr : null].filter((a, i, l) => a && l.indexOf(a) === i);
+    const skillLineN = new Set(bar.map(s => s.realAttr).filter(a => a && allowed.has(a) && a !== m.secMod)).size;
+    const hard = {};
+    if (m.maxAttrs) Object.keys(m.maxAttrs).forEach(a => { hard[a] = m.maxAttrs[a] | 0; });
+    const lift = [...seen];
+    if (pa && allowed.has(pa) && !lift.includes(pa)) lift.push(pa);
+    lift.sort((a, b) => ((w[b] || 0) - (w[a] || 0)) || (rankOf(list, b) - rankOf(list, a)));
+    for (let n = 0; n < 60; n++) {
+      let stepped = false;
+      for (const a of lift) {
+        const r = rankOf(list, a);
+        let cap = hard[a] != null ? Math.min(12, hard[a]) : 12;
+        for (const L of leads) if (a !== L) cap = Math.min(cap, Math.max(rankOf(list, L), 1));
+        if (!leads.includes(a) && a !== pa && !WEAPON_ATTR[a]) {
+          const users = bar.filter(s => s.realAttr === a);
+          if (users.length === 1 && !users[0].e) cap = Math.min(cap, 9);
+        }
+        if (r < 4 && list.filter(x => x[0] !== a && x[1] >= 4).length >= Math.max(3, skillLineN)) cap = Math.min(cap, 3);
+        if (r >= cap) continue;
+        const need = (C.COST[r + 1] || 99) - (C.COST[r] || 0);
+        if (spent(list) + need > 200) continue;
+        const e = list.find(x => x[0] === a);
+        if (e) e[1] = r + 1; else list.push([a, r + 1]);
+        stepped = true; break;
+      }
+      if (!stepped) break;
+    }
+    return list;
+  }
+  // The end-of-Generate top-up: the finished bars keep their attributes and get the unspent points (code and gear
+  // follow). A locked build, and every member but the re-rolled one on a single re-roll, stay exactly as they were.
+  function topUpAttrs(members, settings, allegiance, skip) {
+    members.forEach((m, i) => {
+      if (!m || !m.bar || !m.attrs || isBuildLocked(m) || (skip && skip(i))) return;
+      const was = JSON.stringify(m.attrs);
+      const next = spendRestAttrs(m, m.bar, m.attrs);
+      if (JSON.stringify(next) === was) return;
+      m.attrs = next;
+      try {
+        if (m.codeSkills) m.code = C.encodeBar(m.primary, m.secondary, m.attrs, m.codeSkills, pveAllowed(m));
+        m.equip = equipment(m, m.bar, m.attrs, settings || {});
+      } catch (e) { m.attrs = JSON.parse(was); }
+    });
   }
   // An elite with an attribute must receive ranks, whether it is a primary or a secondary elite.
   // A 0-rank elite is allowed only if it has no attribute or truly works at 0. A hard res only gets
@@ -8343,6 +8418,7 @@
       if (rerollOnly != null && heroOrder[i] !== rerollOnly) return;
       if (!isBuildLocked(m) || !m.name) m.name = hn.names[i];
     });
+    topUpAttrs(members, settings, allegiance, i => rerollOnly != null && heroOrder[i] !== rerollOnly); // v420.69.47: spend unspent points
     members.forEach((m, i) => {
       if (rerollOnly != null && heroOrder[i] !== rerollOnly) return;
       if (isBuildLocked(m) && m.score != null && m.rawScore != null) return;
@@ -8386,7 +8462,13 @@
     };
   }
 
+  // v420.69.47: the search runs with SPEND_ALL off, so it picks the same bars as before; the members are topped up at
+  // the end (topUpAttrs).
   function generateParty(spec, settings, seed, prev, opts) {
+    const was = SPEND_ALL; SPEND_ALL = false;
+    try { return generatePartyRun(spec, settings, seed, prev, opts); } finally { SPEND_ALL = was; }
+  }
+  function generatePartyRun(spec, settings, seed, prev, opts) {
     if (!(settings && settings.classicGenerate)) {
       try {
         const spec0 = JSON.parse(JSON.stringify(spec || []));
@@ -8605,6 +8687,7 @@
       if (rerollOnly != null && heroOrder[i] !== rerollOnly) return;
       if (!isBuildLocked(m) || !m.name) m.name = hn.names[i];
     });
+    topUpAttrs(members, settings, allegiance, i => rerollOnly != null && heroOrder[i] !== rerollOnly); // v420.69.47: spend unspent points
     members.forEach((m, i) => {
       if (isBuildLocked(m)) return;
       if (rerollOnly != null && heroOrder[i] !== rerollOnly) return;

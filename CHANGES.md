@@ -1,3 +1,14 @@
+# BakedBar 420.69.47: builds spend all their attribute points
+
+versionCode 4206947 / versionName 420.69.47. Everything in 420.69.46 below is included. Web code only: no native code, permissions or Play settings changed.
+
+| Change | Where |
+|---|---|
+| **Builds spend their attribute points.** The attribute solver caps lines to shape a bar (a build idea's own line leads, a line one utility skill uses stops at 8, a weakly scaling line gets a few points, an idea bar skips the primary attribute), and once every line sat at its cap the rest of the 200 points went unspent. About 1 build in 4 left points it could have used: a Discord N/R had Death Magic 12 and Soul Reaping 11 with 26 points left, and some idea bars left 66. The leftover now goes to the bar's best line that can still take a rank, or the primary attribute, within the scoring's own shape rules (the main line stays on top, a one-skill side line stops at 9, a 4th line gets at most 3 spare points). That Discord N/R is now Death Magic 12, Soul Reaping 12. A build can still keep a few points when the next rank anywhere costs more than what is left (12 and 12 uses 194) or would break one of those rules. A locked build is never changed. | `www/engine.js` (`spendRestAttrs`, `topUpAttrs`, `solveAttributesRaw`, `generateParty`) |
+| **The bar search is unchanged.** The extra points are added after the bars are picked, so the same seed builds the same 8 skills as 420.69.46; only the attributes (and the template code) gain points. A skill swap or any other re-solve after Generate also spends everything. | `www/engine.js` |
+
+Tested on this code: 960 generated builds (245 had points they could use in 420.69.46; now none, except 11 that keep 5 points because the next rank would break a scoring rule), 390 builds on the same seeds as 420.69.46 (identical bars, 83 gained points, none lost a rank or a point of score, needs met and rule checks unchanged), the build-idea library test (all 2,867 ideas pass, mean scores the same or a little higher), smoke test 45 of 45, Team Needs screen and Reset checks.
+
 # BakedBar 420.69.46: fix the freeze when tapping a style
 
 versionCode 4206946 / versionName 420.69.46. Everything in 420.69.45 below is included. Web code only: no native code, permissions or Play settings changed.
