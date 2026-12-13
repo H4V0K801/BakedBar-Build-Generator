@@ -1007,3 +1007,27 @@ body{padding-top:env(safe-area-inset-top,0px);padding-left:env(safe-area-inset-l
 
 /* 12-11: an off row's party count reads "has 2", muted, so it is not taken for the setting */
 .req .have.has,.mix-item .have.has{color:var(--muted);font-weight:400;font-size:11px}
+/* 420.69.48: the tip popup at app start (tipjar.js), drawn after the developer's sketch. */
+.tip-pop{position:fixed;inset:0;z-index:1400;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:calc(12px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
+.tip-pop[hidden]{display:none}
+.tip-pop-panel{position:relative;width:min(360px,100%);max-height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;box-sizing:border-box;background:#0d0b08;border:2px solid #c8a85a;border-radius:12px;padding:8px 8px 10px;box-shadow:0 12px 36px rgba(0,0,0,.85);text-align:center}
+.tip-pop-close{position:absolute;top:6px;right:6px;width:42px;height:42px;padding:0;display:flex;align-items:center;justify-content:center;font-size:22px;line-height:1;color:var(--text);background:#14110c;border:1px solid #6b5630;border-radius:9px}
+.tip-pop-title{margin:2px 48px 0;color:var(--gold);font-size:34px;line-height:1.15;font-weight:700;letter-spacing:.3px}
+.tip-pop-sub{margin:0 0 10px;color:var(--text);opacity:.85;font-size:20px}
+.tip-pop-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tip-pop .tip-btn.tip-tile{position:relative;min-width:0;min-height:0;margin:0;padding:8px 4px 6px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:0;background:#14110c;border:1px solid #3d3220;border-radius:10px;color:var(--text)}
+.tip-pop .tip-btn.tip-tile:hover,.tip-pop .tip-btn.tip-tile:focus-visible{border-color:var(--gold)}
+.tip-pop .tip-btn.tip-tile:active{background:#1d1810}
+.tip-tile-icon{display:block;width:100%;height:118px}
+.tip-tile-icon svg{width:100%;height:100%;display:block}
+.tip-tile-price{display:inline-block;margin-top:-4px;padding:2px 12px;border-radius:8px;background:#0a0907;color:var(--text);opacity:.9;font-size:22px;line-height:1.3}
+.tip-tile-name{display:block;margin-top:-16px;color:var(--text);font-size:27px;font-weight:700;line-height:1.2;text-shadow:0 0 6px #000,0 0 3px #000}
+.tip-pop .tip-msg{margin:8px 4px 0;font-size:14px}
+.tip-pop .tip-msg:empty{display:none}
+.tip-pop-feedback{display:flex;flex-direction:column;align-items:center;margin-top:8px;padding:6px 8px 8px;background:#14110c;border:1px solid #3d3220;border-radius:10px;color:var(--text);text-decoration:none;line-height:1.25}
+.tip-pop-feedback:hover,.tip-pop-feedback:focus-visible{border-color:var(--gold)}
+.tip-pop-feedback b{font-size:25px}
+.tip-pop-feedback span{font-size:20px;opacity:.85}
+.tip-pop-never{display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0 2px;min-height:40px;color:var(--text);font-size:17px;cursor:pointer;-webkit-user-select:none;user-select:none}
+.tip-pop-never input{width:22px;height:22px;margin:0;accent-color:var(--gold);cursor:pointer}
+@media (max-height:620px){.tip-tile-icon{height:84px}.tip-pop-title{font-size:28px}.tip-pop-sub{font-size:17px;margin-bottom:6px}}

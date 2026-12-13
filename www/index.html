@@ -155,7 +155,7 @@
     <button type="button" id="aboutBtn">About</button>
     <button type="button" id="privacyBtn">Privacy Policy</button>
     <button type="button" id="supportBtn">Tip Jar &amp; Feedback</button>
-    <span class="version">v420.69.47</span>
+    <span class="version">v420.69.48</span>
   </div>
   <p class="unofficial">BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, sponsored, or approved by ArenaNet, LLC or NCSOFT Corporation.</p>
   <p class="legal-notice">© ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.</p>
@@ -296,7 +296,7 @@
         <p>Favorites, History and your last party are kept only on this device.</p></section>
 
       <section id="g-footer"><h3>14. Privacy, Support and version</h3>
-        <p>At the bottom of the page: <b>About</b> shows the app version, credits and legal notices, <b>Privacy Policy</b> opens the privacy page (the app collects nothing and needs no account), <b>Tip Jar &amp; Feedback</b> lets you leave an optional tip through Google Play, or send feedback (bugs, feature requests, and suggestions) by email, and the version number shows which release you have.</p></section>
+        <p>At the bottom of the page: <b>About</b> shows the app version, credits and legal notices, <b>Privacy Policy</b> opens the privacy page (the app collects nothing and needs no account), <b>Tip Jar &amp; Feedback</b> lets you leave an optional tip through Google Play, or send feedback (bugs, feature requests, and suggestions) by email, and the version number shows which release you have. In the Android app the same tips also pop up when the app starts. Tick <b>Don't ask again.</b> and close the popup to stop it for good; the Tip Jar &amp; Feedback button still works.</p></section>
 
       <section id="g-words"><h3>15. Words and short forms</h3>
         <dl>
@@ -313,7 +313,7 @@
   <div class="guide-panel about-panel">
     <div class="guide-head"><h2 id="aboutTitle">About BakedBar</h2><button type="button" class="guide-close" aria-label="Close About">✕ Close</button></div>
     <div class="guide-body">
-      <p class="guide-lead"><b>BakedBar: Build Generator</b><br>Version 420.69.47</p>
+      <p class="guide-lead"><b>BakedBar: Build Generator</b><br>Version 420.69.48</p>
       <p>BakedBar generates complete party builds (one skill bar per player and hero, with attribute points, gear and a template code you can load in the game). It works fully offline, needs no account, and keeps everything on this device.</p>
       <section id="about-unofficial"><h3>Unofficial fan project</h3>
         <p class="unofficial">BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, sponsored, or approved by ArenaNet, LLC or NCSOFT Corporation.</p></section>
@@ -337,6 +337,17 @@
         <p>Questions or problems: <a href="mailto:alphametagamma420@gmail.com">alphametagamma420@gmail.com</a></p>
         <p><button type="button" id="aboutPrivacy">Privacy Policy</button></p></section>
     </div>
+  </div>
+</div>
+<div id="tipPop" class="tip-pop" role="dialog" aria-modal="true" aria-labelledby="tipPopTitle" hidden>
+  <div class="tip-pop-panel">
+    <button type="button" class="tip-pop-close" aria-label="Close">&#x2715;</button>
+    <h2 id="tipPopTitle" class="tip-pop-title">BakedBar</h2>
+    <p class="tip-pop-sub">Tips by Google Play.</p>
+    <div id="tipPopGrid" class="tip-pop-grid"></div>
+    <p id="tipPopMsg" class="tip-msg" role="status" aria-live="polite"></p>
+    <a id="tipPopFeedback" class="tip-pop-feedback" href="mailto:alphametagamma420@gmail.com"><b>Give feedback</b><span>Thank you!</span></a>
+    <label class="tip-pop-never"><input type="checkbox" id="tipPopNever"> Don't ask again.</label>
   </div>
 </div>
 <div id="cardFocus" class="card-focus" hidden role="dialog" aria-modal="true" aria-label="Expanded build card"></div>

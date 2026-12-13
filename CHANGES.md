@@ -1,3 +1,13 @@
+# BakedBar 420.69.48: tip popup at app start
+
+versionCode 4206948 / versionName 420.69.48. Everything in 420.69.47 below is included. Web code only: no native code, permissions or Play settings changed.
+
+| Change | Where |
+|---|---|
+| **Tip popup at app start.** In the Android app, a popup with the tips opens each time the app starts, drawn after the developer's sketch: BakedBar, "Tips by Google Play.", four tiles (Soda, Soda + Hotdog, Soda + Hotdog + Chips with Google Play's own prices, and Custom), Give feedback, and a **Don't ask again.** box. Closing it (the X, a tap outside, the back button or Escape) with the box ticked stops it for good; closing it without the box ticked asks again next start. Ticking the box alone saves nothing. It only opens once Google Play has sent the prices, so with no connection it waits for the next start instead of showing an empty popup, and it waits for an open dialog to close first. It never shows in a web browser, where Google Play tips don't exist. The Tip Jar & Feedback button and the About page's tips work as before. | `www/tipjar.js`, `www/index.html`, `www/styles.css`, `www/about.js` (back button) |
+
+Tested on this code: the popup with a stand-in for Google Play on a 360 x 740 phone screen (19 checks: opens at start, 4 tiles with prices, a tile asks Google Play for its tip, the thank-you message, feedback email link, X / Escape / tap outside close it, asks again when not ticked, never again once ticked and closed, About tips still work, no popup in a browser or with Google Play offline, no page errors), the About page's tip icons are byte-identical to 420.69.47, smoke test 45 of 45, Team Needs screen and Reset checks.
+
 # BakedBar 420.69.47: builds spend all their attribute points
 
 versionCode 4206947 / versionName 420.69.47. Everything in 420.69.46 below is included. Web code only: no native code, permissions or Play settings changed.

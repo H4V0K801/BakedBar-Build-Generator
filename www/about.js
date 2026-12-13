@@ -41,6 +41,7 @@
     var App = C.Plugins && C.Plugins.App;
     if (!App || typeof App.addListener !== 'function') return;
     App.addListener('backButton', function (ev) {
+      if (window.BakedBarTips && window.BakedBarTips.close()) return; // 420.69.48: the tip popup
       if (closeAbout()) return;
       if (anyDialogOpen()) {
         var picker = document.querySelector('.picker-back');
