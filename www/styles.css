@@ -522,7 +522,9 @@ body{padding-bottom:calc(var(--go-bar-height, 56px) + 8px)}
 .team-needs{margin:10px 0 0;padding:8px 10px;border:1px solid var(--line, #3a3022);border-radius:8px;background:var(--panel, #14110c)}
 .team-needs h3{margin:0 0 6px;color:var(--gold);font-size:14px;font-variant:small-caps;letter-spacing:.4px}
 .team-needs .chips{display:flex;flex-wrap:wrap;gap:5px}
-.team-needs .chips button{font-size:12px;padding:4px 9px;border-radius:14px}
+/* 420.69.49 (AMG): square style buttons that fill each row edge to edge instead of loose pills */
+.team-needs .chips{display:flex;flex-wrap:wrap;gap:4px}
+.team-needs .chips button{flex:1 1 auto;font-size:12px;padding:6px 8px;border-radius:4px;min-height:30px;text-align:center;white-space:nowrap}
 .need-help{color:var(--muted);font-size:12px;margin:6px 0 8px;line-height:1.35}
 .reqs{display:grid;gap:5px}
 .req{display:block;border:1px solid #3a3022;border-radius:8px;padding:5px 8px;background:#1a160f}
@@ -542,6 +544,13 @@ body{padding-bottom:calc(var(--go-bar-height, 56px) + 8px)}
 .mix-item{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:12px}
 .adv-needs{margin-top:6px;border:1px solid #3a3022;border-radius:8px;padding:6px 8px;background:#1a160f}
 .adv-needs summary{cursor:pointer;color:var(--gold2, #f0d38a);font-size:13px;font-weight:700}
+.adv-needs summary small,.need-sec-head small{color:var(--muted);font-size:10px;font-weight:400;text-transform:uppercase;letter-spacing:.3px;margin-left:6px}
+.need-sec{margin-top:6px}
+.need-sec-head{color:var(--gold2, #f0d38a);font-size:13px;font-weight:700;margin:2px 0 5px}
+.mix-item[role="button"]{cursor:pointer}
+.mix-item.open{outline:1px solid var(--gold2, #f0d38a);outline-offset:2px;border-radius:4px}
+.mix-who{grid-column:1/-1}
+.mix-who .need-who{margin-top:0}
 .need-toggles{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .need-toggles button{font-size:12px;padding:4px 9px;border-radius:14px}
 .need-toggles button.on{background:#5a4320;border-color:var(--gold);color:#fff8e6}
@@ -713,7 +722,7 @@ body.is-ui-dragging,body.is-ui-dragging *{cursor:grabbing!important;user-select:
 .trow.is-player .t-order button{opacity:.35}
 #needPresetMore.on{border-color:var(--gold);color:var(--gold);background:rgba(216,178,90,.12)}
 .need-more-chips{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px 14px}
-.need-more-chips button{font-size:12px;padding:5px 10px;border-radius:14px}
+.need-more-chips button{font-size:12px;padding:5px 10px;border-radius:4px}
 .conflict-body{padding:12px 16px;color:var(--text);font-size:14px;line-height:1.45;white-space:pre-wrap}
 .conflict-acts{display:flex;justify-content:flex-end;gap:8px;padding:10px 12px 12px}
 
@@ -810,14 +819,22 @@ body.wide-ui .setup-sec.drop-before{box-shadow:0 -2px 0 0 var(--gold-frame-hi),v
 body.wide-ui .setup-sec.drop-after{box-shadow:0 2px 0 0 var(--gold-frame-hi),var(--gold-frame-shadow)}
 
 /* [v420.69.32] Reset-settings button: gold-outlined secondary, far right of the bottom action row */
-.go-row #resetSettings{flex:0 0 auto;margin-left:auto;min-height:40px;height:40px;padding:6px 14px;background:#111;border:1px solid var(--gold);color:var(--gold);box-shadow:none}
+.go-row #resetSettings{flex:0 0 auto;margin-left:0;min-height:40px;height:40px;padding:6px 14px;background:#111;border:1px solid var(--gold);color:var(--gold);box-shadow:none}
 .go-row #resetSettings:hover{background:#1c1608;box-shadow:0 0 8px rgba(216,178,90,.25)}
 .go-row #resetSettings:active{background:#0a0805}
 
 .sk.handle-covered img{border-color:var(--pve)}
 .tag.handle-tag{color:var(--pve);font-weight:600}
 
-button.sk-custom{margin-top:2px;font-size:10px;padding:1px 5px;line-height:1.2;cursor:pointer}
+button.sk-custom{margin-top:auto;font-size:10px;padding:1px 5px;line-height:1.2;cursor:pointer}
+
+.sk:has(> button.sk-custom) .sk-cost{padding-bottom:2px}
+button.sk-custom[disabled]{opacity:.45;cursor:not-allowed}
+button.sk-custom .cb-short{display:none}
+/* Phone and tablet bars are narrow: the button becomes a full-width pencil under the icon. */
+body.mobile button.sk-custom,body.tablet button.sk-custom{width:100%;margin-top:auto;padding:2px 0;font-size:12px;line-height:1.1;min-height:22px}
+body.mobile button.sk-custom .cb-long,body.tablet button.sk-custom .cb-long{display:none}
+body.mobile button.sk-custom .cb-short,body.tablet button.sk-custom .cb-short{display:inline}
 
 .team-missed{margin:8px 0;padding:8px 10px;border:1px solid #6a3a2a;background:#2a1812;color:#f0c8b4;font-size:13px;border-radius:4px}
 .team-missed.ok{border-color:#2a4a2a;background:#152015;color:#b8d8b4}
@@ -1031,3 +1048,11 @@ body{padding-top:env(safe-area-inset-top,0px);padding-left:env(safe-area-inset-l
 .tip-pop-never{display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0 2px;min-height:40px;color:var(--text);font-size:17px;cursor:pointer;-webkit-user-select:none;user-select:none}
 .tip-pop-never input{width:22px;height:22px;margin:0;accent-color:var(--gold);cursor:pointer}
 @media (max-height:620px){.tip-tile-icon{height:84px}.tip-pop-title{font-size:28px}.tip-pop-sub{font-size:17px;margin-bottom:6px}}
+
+/* 420.69.49: "How the team plays" summary under the Team page skill bars */
+.team-plan{margin-top:12px;border:1px solid #3a3022;border-radius:8px;padding:8px 12px;background:#1a160f}
+.team-plan h3{margin:0 0 6px;color:var(--gold2, #f0d38a);font-size:15px}
+.team-plan ul{margin:0;padding-left:18px;display:grid;gap:5px}
+.team-plan li{font-size:13px;line-height:1.45}
+.team-plan li b{color:var(--gold2, #f0d38a);margin-right:4px}
+.team-plan li b::after{content:":"}

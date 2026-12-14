@@ -3089,7 +3089,7 @@
     ['Energy support', s => s.f.has('energy_battery')],
     ['Hex removal', s => isTeamHexRemoval(s)],
     ['Condition removal', s => isTeamCondRemoval(s)],
-    ['Interrupts', s => s.f.has('interrupt')],
+    ['Interrupts', s => isTrueInterrupt(s)],
     ['Resurrection', s => s.f.has('resurrection')],
     ['Hard res', s => isHardRes(s)],
     ['Physical damage', s => s.isAttack && s.f.has('damage')],
@@ -3221,7 +3221,8 @@
     if (get('Condition removal') < 1) gaps.push('No condition removal');
     if (get('Resurrection') < (size >= 6 ? 2 : 1)) gaps.push('Only ' + get('Resurrection') + ' resurrection skill(s)');
     // Hard res is an optional Team Need, not a default party gap.
-    if (size >= 6 && get('Interrupts') < 1) gaps.push('No interrupts');
+    // Scoring keeps the broad interrupt flag here so generation is unchanged; the shown count uses isTrueInterrupt.
+    if (size >= 6 && members.reduce((a, m) => a + m.bar.filter(s => s.f.has('interrupt')).length, 0) < 1) gaps.push('No interrupts');
     if (healers === 0) gaps.push('No dedicated healer or protector');
     // 12-11: the team basics the "Needs met" line used to count now show here.
     const anyOn = fn => members.some(m => (m.bar || []).some(s => s && fn(s)));
@@ -3540,6 +3541,14 @@
   function isTeamHexRemoval(s) { return !!(s && skillFlagHas(s, 'hex_removal') && helpsTeam(s)); }
   // Party speed: the skill must speed up an ally or the party (its text names an ally, allies or the party).
   const ALLY_SPEED_RE = /\b(ally|allies|party|companion)\b/i;
+  // 420.69.49 (AMG): the Interrupts need and the Team page count a skill only when using it interrupts a foe by
+  // itself. These carry the interrupt flag (it still drives bar scoring) but only interrupt after something else
+  // happens first: Overcast (Rust), other signets (Keystone Signet), allies' attack skills (Anthem of Disruption),
+  // cold damage (Shivers of Dread, Spinal Shivers), a Burning foe (Teinai's Wind), a foe with a condition
+  // (Disrupting Throw), Deep Wound (Agonizing Chop), critical hits (Critical Chop, Disrupting Accuracy), demons of
+  // Abaddon only (Lightbringer's Gaze), or a hammer plus your attack skills (Dwarven Battle Stance).
+  const INTERRUPT_NEEDS_HELP = new Set(['Rust', 'Keystone Signet', 'Anthem of Disruption', 'Shivers of Dread', 'Spinal Shivers', "Teinai's Wind", 'Disrupting Throw', 'Agonizing Chop', 'Critical Chop', 'Disrupting Accuracy', "Lightbringer's Gaze", 'Dwarven Battle Stance']);
+  function isTrueInterrupt(s) { return !!(s && s.f && skillFlagHas(s, 'interrupt') && !INTERRUPT_NEEDS_HELP.has(s.n)); }
   function isPartySpeed(s) { return !!(s && skillFlagHas(s, 'speed_boost') && !skillFlagHas(s, 'self_only') && ALLY_SPEED_RE.test(s.d || '')); }
   // Damage protection: shields allies (prot spells, party blocks and damage cuts) or blinds / weakens foes.
   function isDamageProtection(s) {
@@ -4775,7 +4784,7 @@
     else tn.healers = Math.min(tn.healers, n);
     tn.protectors = Math.min(tn.protectors | 0, Math.max(0, n - (tn.healers | 0)));
     tn.damage = tn.damage || {};
-    ['physical','caster','conditions','spirits','minions'].forEach(k => { tn.damage[k] = Math.min(tn.damage[k] | 0, n); });
+    ['physical','caster','conditions','hexes','spirits','minions'].forEach(k => { if (tn.damage[k] != null) tn.damage[k] = Math.min(tn.damage[k] | 0, n); });
     if (n <= 4) {
       if (preset === 'Hex Pressure') { tn.damage.caster = Math.min(tn.damage.caster | 0, 2); }
       if (preset === 'Tanky Protection' && (tn.protectors | 0) > 0) tn.protectors = Math.min(tn.protectors, Math.max(1, n - 1));
@@ -5669,12 +5678,13 @@
     return settings;
   }
   function damageMixHave(members) {
-    const out = { physical: 0, caster: 0, conditions: 0, spirits: 0, minions: 0 };
+    const out = { physical: 0, caster: 0, conditions: 0, hexes: 0, spirits: 0, minions: 0 };
     (members || []).forEach(m => {
       const bar = m.bar || [];
       if (m.role === 'physical' || bar.some(s => s.isAttack && s.f.has('damage'))) out.physical++;
       if (m.role === 'caster' || bar.some(s => !s.isAttack && s.f.has('damage'))) out.caster++;
       if (bar.some(s => s.f.has('condition_apply'))) out.conditions++;
+      if (bar.some(s => s.f.has('hex_apply'))) out.hexes++;
       if (bar.some(s => s.spirit)) out.spirits++;
       if (typeof isMinionMaster === 'function' && isMinionMaster(m)) out.minions++;
     });
@@ -5684,6 +5694,7 @@
   const DAMAGE_ROLE_COUNTS_EXACT = false;
   const SPIRIT_MIN = +((typeof process !== 'undefined' && process.env && process.env.GW_SPIRIT_MIN) || 3);
   const COND_MIN = +((typeof process !== 'undefined' && process.env && process.env.GW_COND_MIN) || 2);
+  const HEX_MIN = 2; // 420.69.49: a hex-pressure member carries 2+ hexes
   // Team Needs (12-11): each need says what it counts. unit 'members' = party members who bring it, 'skills' = skills
   // across the whole party (a specialist may carry several), 'combos' = cross-member setup and payoff pairs.
   // Member counts can never be higher than the party size; skill counts go up to NEED_SKILL_MAX.
@@ -5697,11 +5708,12 @@
     physical: { label: 'Physical', group: 'damage', unit: 'members', exact: DAMAGE_ROLE_COUNTS_EXACT, hint: (DAMAGE_ROLE_COUNTS_EXACT ? 'Exact count of ' : 'At least this many ')+'members who deal physical damage (main role Physical, or 3+ attack skills). 0 means off.', qualify: m => !!(m && (m.role === 'physical' || (m.role !== 'healer' && m.role !== 'protector' && roleFloorOK(m.bar || [], 'physical')))) },
     caster: { label: 'Caster Damage', group: 'damage', unit: 'members', exact: DAMAGE_ROLE_COUNTS_EXACT, hint: (DAMAGE_ROLE_COUNTS_EXACT ? 'Exact count of ' : 'At least this many ')+'members who deal caster damage (main role Caster, or 3+ spell damage or degeneration skills). 0 means off.', qualify: m => !!(m && (m.role === 'caster' || (m.role !== 'healer' && m.role !== 'protector' && m.role !== 'physical' && roleFloorOK(m.bar || [], 'caster')))) },
     conditions: { label: 'Conditions', group: 'damage', exact: false, unit: 'members', hint: 'At least this many condition-pressure members (2+ condition skills each). 0 means off.', qualify: m => ((m && m.bar) || []).filter(s => s && s.f && s.f.has('condition_apply')).length >= COND_MIN },
+    hexes: { label: 'Hexes', group: 'damage', exact: false, unit: 'members', hint: 'At least this many hex-pressure members (2+ hexes on foes each). 0 means off.', qualify: m => ((m && m.bar) || []).filter(s => s && s.f && s.f.has('hex_apply')).length >= HEX_MIN },
     spirits: { label: 'Spirits', group: 'damage', exact: false, unit: 'members', hint: 'At least this many spirit members (Signet of Spirits, or 3+ spirit skills). 0 means off.', qualify: qualifiesSpirits },
     minions: { label: 'Minions', group: 'damage', exact: true, unit: 'members', hint: 'Exact number of minion masters (N/x or x/N, Death Magic 8+, 2+ creation skills, an upkeep skill). 0 means off.', qualify: m => typeof isMinionMaster === 'function' && isMinionMaster(m) },
     meleePhysical: { label: 'Melee Physical', group: 'advanced', exact: false, unit: 'members', hint: 'At least this many Physical members on melee weapon attacks. 0 means off.', qualify: m => !!(m && m.role === 'physical' && physKindOf(m) === 'melee') },
     rangedPhysical: { label: 'Ranged Physical', group: 'advanced', exact: false, unit: 'members', hint: 'At least this many Physical members on bow or spear attacks. 0 means off.', qualify: m => !!(m && m.role === 'physical' && physKindOf(m) === 'ranged') },
-    interrupts: { label: 'Interrupts', group: 'advanced', exact: false, unit: 'skills', hint: 'At least this many interrupt skills across the party. One specialist can carry several. 0 means off.', pred: s => !!(s && s.f && s.f.has('interrupt')), qualify: m => ((m && m.bar) || []).some(s => s && s.f && s.f.has('interrupt')) },
+    interrupts: { label: 'Interrupts', group: 'advanced', exact: false, unit: 'skills', hint: 'At least this many skills that interrupt a foe by themselves, across the party. One specialist can carry several. 0 means off.', pred: isTrueInterrupt, qualify: m => ((m && m.bar) || []).some(isTrueInterrupt) },
     snares: { label: 'Snares', group: 'advanced', exact: false, unit: 'skills', hint: 'At least this many snare skills (cripple, slow, root) across the party. 0 means off.', pred: s => !!(s && s.f && s.f.has('snare')), qualify: m => ((m && m.bar) || []).some(s => s && s.f && s.f.has('snare')) },
     speed: { label: 'Party Speed', group: 'advanced', exact: false, unit: 'skills', hint: 'At least this many skills that make allies move faster. Speed you only give yourself does not count. 0 means off.', pred: isPartySpeed, qualify: m => ((m && m.bar) || []).some(isPartySpeed) },
     energy: { label: 'Energy', group: 'advanced', exact: false, unit: 'members', hint: 'At least this many members who give energy to the party. 0 means off.', pred: s => isEnergySkill(s), qualify: m => ((m && m.bar) || []).some(isEnergySkill) },
@@ -5785,6 +5797,7 @@
       physical: countNeed(members, 'physical'),
       caster: countNeed(members, 'caster'),
       conditions: countNeed(members, 'conditions'),
+      hexes: countNeed(members, 'hexes'),
       spirits: countNeed(members, 'spirits'),
       minions: countNeed(members, 'minions')
     };
@@ -5840,6 +5853,121 @@
 
   // NB-14 scoring fix 11: tips follow the role the bar is scored as (m.rolePlays when the asked role does not fit) and
   // the elite is named once, in the opening line only.
+  // 420.69.49 (AMG): "how the team should operate together", shown on the Team page under the members' skill bars.
+  // Every line is read from the bars themselves (roles, skills, cross-member synergies, gaps), so it always matches
+  // the party on screen. Returns [{ head, text }]. opts.nameOf(i) names a member; opts.preset names the team style.
+  function teamPlan(members, opts) {
+    opts = opts || {};
+    const ms = members || [];
+    if (!ms.length || !ms.some(m => m && m.bar && m.bar.length)) return [];
+    const nameOf = typeof opts.nameOf === 'function' ? opts.nameOf : (i => (ms[i] && ms[i].name) || ('Member ' + (i + 1)));
+    const andList = arr => arr.length <= 1 ? (arr[0] || '') : arr.slice(0, -1).join(', ') + ' and ' + arr[arr.length - 1];
+    const who = idx => andList(idx.map(nameOf));
+    const verbS = idx => idx.length === 1 ? 's' : '';
+    const bar = i => ((ms[i] && ms[i].bar) || []).filter(Boolean);
+    const idxWhere = fn => ms.map((m, i) => (m && m.bar && fn(m, i)) ? i : -1).filter(i => i >= 0);
+    const skillsOf = (i, fn) => bar(i).filter(fn);
+    const roleOf = m => (m.rolePlays || m.role || 'support');
+    const out = [];
+
+    // 1. Game plan: team style, the party's main themes, and who deals the damage.
+    const themes = new Map();
+    ms.forEach(m => (m && m.bar || []).forEach(s => { if (s && s.tg && s.tg.theme) s.tg.theme.forEach(t => themes.set(t, (themes.get(t) || 0) + 1)); }));
+    const SKIP_THEME = new Set(['resurrection', 'party_heal', 'protection', 'cleanse', 'energy_engine']);
+    const topThemes = [...themes.entries()].filter(e => e[1] >= 4 && !SKIP_THEME.has(e[0])).sort((a, b) => b[1] - a[1]).slice(0, 2).map(e => STYLE_LABEL[e[0]] || e[0].replace(/_/g, ' '));
+    const dealers = idxWhere(m => ['physical', 'caster', 'minion'].includes(roleOf(m)));
+    const kinds = {};
+    dealers.forEach(i => { const d = ms[i].damage && ms[i].damage.dominant; if (d && d !== 'mixed') kinds[d] = (kinds[d] || 0) + 1; });
+    const kindTxt = Object.keys(kinds).length ? ' (' + Object.keys(kinds).map(k => kinds[k] + ' ' + (k === 'aoe' ? 'area' : k)).join(', ') + ')' : '';
+    let plan = '';
+    if (opts.preset && opts.preset !== 'Custom') plan += 'A ' + opts.preset + ' team. ';
+    if (topThemes.length) plan += 'The party leans on ' + andList(topThemes) + '. ';
+    plan += dealers.length ? 'Damage comes from ' + who(dealers) + kindTxt + '.' : 'No member is built mainly for damage, so fights are won by attrition: keep pressure up with every damage skill you have.';
+    out.push({ head: 'Game plan', text: plan.trim() });
+
+    // 2. Positions: who holds the front, who stays back.
+    const melee = idxWhere(m => displayRole(m) === 'melee');
+    const ranged = idxWhere(m => displayRole(m) === 'ranged');
+    const back = idxWhere((m, i) => !melee.includes(i) && !ranged.includes(i));
+    let pos = melee.length
+      ? who(melee) + ' hold' + verbS(melee) + ' the front line and take' + verbS(melee) + ' the hits.'
+      : 'There is no melee front line, so pull foes to the party and fight together from range.';
+    if (ranged.length) pos += ' ' + who(ranged) + ' attack' + verbS(ranged) + ' from range behind ' + (melee.length ? 'them' : 'the group') + '.';
+    if (back.length) pos += ' ' + (back.length > 3 && (melee.length || ranged.length) ? 'Everyone else stays' : who(back) + ' stay' + verbS(back)) + ' back, out of melee, spread out a little so area damage hits fewer of you.';
+    out.push({ head: 'Positions', text: pos });
+
+    // 3. Before the pull: spirits, party buffs and preparations that should be up when the fight starts.
+    const opener = [];
+    ms.forEach((m, i) => {
+      if (!m || !m.bar) return;
+      const sp = skillsOf(i, s => s.spirit || /ritual/i.test(s.subtype || s.t || ''));
+      const buffs = skillsOf(i, s => !sp.includes(s) && s.f && s.f.has('party_wide') && !s.f.has('damage') && /Shout|Chant|Echo|Ward|Well/.test(s.t || '') && !isRealAllyHeal(s));
+      const pick = sp.slice(0, 2).concat(buffs.slice(0, sp.length ? 1 : 2));
+      if (pick.length) opener.push({ i, names: pick.map(s => s.n) });
+    });
+    if (opener.length) out.push({ head: 'Before the pull', text: opener.slice(0, 4).map(o => nameOf(o.i) + ' puts up ' + andList(o.names)).join('; ') + '. Get these up before you engage.' });
+
+    // 4. Staying alive: healers, protectors, removal and resurrection.
+    const healers = idxWhere(m => roleOf(m) === 'healer');
+    const prots = idxWhere(m => roleOf(m) === 'protector');
+    const extraHeal = idxWhere((m, i) => !healers.includes(i) && !prots.includes(i) && skillsOf(i, isRealAllyHeal).length >= 2);
+    const hexRem = idxWhere((m, i) => skillsOf(i, isTeamHexRemoval).length > 0);
+    const condRem = idxWhere((m, i) => skillsOf(i, isTeamCondRemoval).length > 0);
+    const res = idxWhere((m, i) => skillsOf(i, isHardRes).length > 0);
+    const alive = [];
+    if (healers.length) alive.push(who(healers) + ' heal' + verbS(healers));
+    if (prots.length) alive.push(who(prots) + ' cover' + verbS(prots) + ' allies with protection before the damage lands');
+    if (extraHeal.length) alive.push(who(extraHeal) + ' back' + verbS(extraHeal) + ' them up with extra heals');
+    let aliveTxt = alive.length ? andList(alive) + '.' : 'Nobody is a dedicated healer, so every member has to use their own heals and defense.';
+    if (hexRem.length) aliveTxt += ' Hex removal: ' + who(hexRem) + '.';
+    if (condRem.length) aliveTxt += ' Condition removal: ' + who(condRem) + '.';
+    if (res.length) aliveTxt += ' If someone dies, ' + who(res) + ' can bring them back.';
+    out.push({ head: 'Staying alive', text: aliveTxt });
+
+    // 5. Energy: who feeds it and how.
+    const bats = idxWhere((m, i) => skillsOf(i, isEnergySkill).length > 0);
+    if (bats.length) {
+      const one = bats.map(i => ({ i, s: skillsOf(i, isEnergySkill) }));
+      const single = one.some(o => o.s.some(s => /target (other |touched )?ally/i.test(s.d || '')));
+      out.push({ head: 'Energy', text: one.map(o => nameOf(o.i) + ' feeds energy with ' + andList(o.s.slice(0, 2).map(s => s.n))).join('; ') + '. ' + (single ? 'Give single-target energy to whoever runs dry first, usually a caster or healer.' : 'It reaches everyone in earshot, so stay close together.') });
+    }
+
+    // 6. Shutting foes down: interrupts, hexes, snares, enchantment removal, blind and weakness.
+    const ctl = [];
+    const intr = ms.map((m, i) => ({ i, n: skillsOf(i, isTrueInterrupt).length })).filter(x => x.n > 0);
+    if (intr.length) ctl.push('interrupts: ' + andList(intr.map(x => x.n + ' from ' + nameOf(x.i))) + ', saved for heals and big spells');
+    const snares = idxWhere((m, i) => skillsOf(i, s => s.f && s.f.has('snare')).length > 0);
+    if (snares.length) ctl.push('snares from ' + who(snares) + ' to stop runners and kiting');
+    const strip = idxWhere((m, i) => skillsOf(i, s => s.f && s.f.has('enchant_removal')).length > 0);
+    if (strip.length) ctl.push('enchantment removal from ' + who(strip) + ' on foes that stack enchantments');
+    const hexers = idxWhere((m, i) => skillsOf(i, s => s.f && s.f.has('hex_apply')).length >= 2);
+    if (hexers.length) ctl.push('hex pressure from ' + who(hexers));
+    if (ctl.length) out.push({ head: 'Shutting foes down', text: ctl.join('; ').replace(/^./, c => c.toUpperCase()) + '.' });
+
+    // 7. Combos across bars: the strongest synergies where one member sets up another.
+    let t = null;
+    try { t = analyzeTeam(ms.filter(Boolean)); } catch (e) { t = null; }
+    if (t) {
+      const rank = { strong: 0, good: 1, minor: 2 };
+      const cross = (t.synergies || []).filter(x => x.kind !== 'conflict' && x.providers && x.providers.length && x.beneficiaries && x.beneficiaries.length && x.category !== 'damage_mix')
+        .filter(x => x.beneficiaries.some(b => !x.providers.some(p => p.i === b.i)))
+        .sort((a, b) => (rank[a.strength] ?? 3) - (rank[b.strength] ?? 3)).slice(0, 3);
+      if (cross.length) {
+        out.push({ head: 'Team combos', text: cross.map(x => {
+          const by = new Map();
+          x.providers.forEach(p => { if (!by.has(p.i)) by.set(p.i, []); if (p.skill && !by.get(p.i).includes(p.skill) && by.get(p.i).length < 2) by.get(p.i).push(p.skill); });
+          const groups = [...by.entries()].slice(0, 2);
+          const nSkills = groups.reduce((a, g) => a + Math.max(1, g[1].length), 0);
+          const ben = [...new Set(x.beneficiaries.map(b => b.i).filter(i => !by.has(i)))];
+          const benTxt = ben.length > 4 ? ben.slice(0, 3).map(nameOf).join(', ') + ' and ' + (ben.length - 3) + ' more' : who(ben);
+          return andList(groups.map(([i, sk]) => (sk.length ? andList(sk) + ' from ' : '') + nameOf(i))) + (nSkills > 1 ? ' help ' : ' helps ') + benTxt;
+        }).join('; ') + '.' });
+      }
+      const warn = (t.gaps || []).slice(0, 2).concat((t.synergies || []).filter(x => x.kind === 'conflict' && !x.tradeoff).slice(0, 1).map(x => String(x.title || '').replace(/#(\d+)\b/g, (q, d) => nameOf(+d))));
+      if (warn.length) out.push({ head: 'Watch for', text: warn.map(w => String(w).replace(/\.$/, '')).join('; ') + '.' });
+    }
+    return out;
+  }
   function playGuide(m) {
     const bar = (m && m.bar) || [];
     const lines = [];
@@ -8712,7 +8840,7 @@
   function needSkillPred(key) {
     if (key === 'condRemoval') return isTeamCondRemoval;
     if (key === 'hexRemoval') return isTeamHexRemoval;
-    if (key === 'interrupts') return s => s && s.f && s.f.has('interrupt');
+    if (key === 'interrupts') return isTrueInterrupt;
     if (key === 'snares') return s => s && s.f && s.f.has('snare');
     if (key === 'speed') return isPartySpeed;
     if (key === 'damageProtection') return isDamageProtection;
@@ -8722,6 +8850,7 @@
     if (key === 'hardRes') return s => typeof isHardRes === 'function' && isHardRes(s);
     if (key === 'spirits') return s => typeof isSpiritSkill === 'function' ? isSpiritSkill(s) : !!(s && (s.spirit || s.subtype === 'Binding ritual' || s.subtype === 'Nature ritual'));
     if (key === 'conditions') return s => s && s.f && s.f.has('condition_apply');
+    if (key === 'hexes') return s => s && s.f && s.f.has('hex_apply');
     if (key === 'physical') return s => s && s.isAttack && s.f && s.f.has('damage');
     if (key === 'caster') return s => s && !s.isAttack && s.f && s.f.has('damage') && !s.f.has('self_only');
     return null;
@@ -8748,6 +8877,7 @@
     // Prefer a secondary so we do not throw away an already-rolled primary bar.
     spirits: { secondary: 'Ritualist' },
     conditions: { secondary: 'Necromancer' },
+    hexes: { secondary: 'Mesmer' },
     physical: { secondary: 'Warrior' },
     caster: { secondary: 'Elementalist' },
     energy: { secondary: 'Necromancer' },
@@ -10364,7 +10494,7 @@
   function setLegacyScoring(v) { LEGACY_SCORING = !!v; return LEGACY_SCORING; }
 
   function setQualityGen(v) { QUALITY_GEN = !!v; return QUALITY_GEN; }
-  return { _internal: { buildBar: (...a) => buildBar(...a), addScore: (...a) => addScore(...a), teamState: (...a) => teamState(...a), enforcePet: (...a) => enforcePet(...a), enforceStances: (...a) => enforceStances(...a), chooseWeapon: (...a) => chooseWeapon(...a), isMinionMaking, reseatLocks, parseLockItems, cloneFrozen }, FOCUS, INSIGNIA, isSpiritSkill, skillRoles, countRoleSkills, isMinionMaster, isMinionMaking, isMinionUpkeep, slotIsPinned, assignCountNeeds, assignMonkBackline, slotCanBeMonkRole, detectHealerProtectorConflict, detectTeamNeedConflicts, applyReservedRoleTags, qualifiesNeed, qualifiesHealer, qualifiesProtector, TEAM_NEED_DEFS, attachNeedMetTags, isMinionMaster, chooseWeapon, needsPet, roleNeeds, prefOK, prefCount, PREF_MIN, SECMOD_EFFECT, PROFS, ABBR, PRIMARY, PRIMARY_EFFECT, ROLES, ROLE_LABEL, HEROES, HERO_LIMIT_DEFAULT, init, generateParty, generatePartyGA, hiddenSeed, validateBar, validateParty, pvCompositions: (...a) => pvCompositions(...a), pvValidComps: (...a) => pvValidComps(...a), PV, mapBarScore, mapBarScoreLinear, teamScoreMax, teamScoreParts, teamNeedsChip, scoreMember, coverageReward, ATTR_TABLE, GA, TEAM_NEED_PRESETS, CORE_PRESETS, MORE_PRESETS, scaledPresetNeeds, presetIdentities, applyPresetIdentities, forceExactTeamNeeds, alsoRolesOf, alsoRoleSkillOK, alsoRoleCount, isDedicatedControl, enforceExactRoleCounts, coerceLockPlan, evaluateBar, chainInfo, fit, analyzeTeam, effectiveRank, describe, titleRank, checkHeroLimits, rng, pool, isStanceSkill, wantsStance, stanceWhy, skillById, hydrateMember, hydrateParty, snapshotMember, validateLocks, isLocked, isBuildLocked, findNamedSkill, parseLockItems, reseatLocks, skillDamageTypes, skillDirectDamage, skillEfficiency, barDamageProfile, energyBudget, energyRating, barCombos, partyDamageMix, isDefenseOrUtility, attachQuality, setQualityGen,
+  return { _internal: { buildBar: (...a) => buildBar(...a), addScore: (...a) => addScore(...a), teamState: (...a) => teamState(...a), enforcePet: (...a) => enforcePet(...a), enforceStances: (...a) => enforceStances(...a), chooseWeapon: (...a) => chooseWeapon(...a), isMinionMaking, reseatLocks, parseLockItems, cloneFrozen }, FOCUS, INSIGNIA, isSpiritSkill, skillRoles, countRoleSkills, isMinionMaster, isMinionMaking, isMinionUpkeep, slotIsPinned, assignCountNeeds, assignMonkBackline, slotCanBeMonkRole, detectHealerProtectorConflict, detectTeamNeedConflicts, applyReservedRoleTags, qualifiesNeed, qualifiesHealer, qualifiesProtector, TEAM_NEED_DEFS, attachNeedMetTags, isMinionMaster, chooseWeapon, needsPet, roleNeeds, prefOK, prefCount, PREF_MIN, SECMOD_EFFECT, PROFS, ABBR, PRIMARY, PRIMARY_EFFECT, ROLES, ROLE_LABEL, HEROES, HERO_LIMIT_DEFAULT, init, generateParty, generatePartyGA, hiddenSeed, validateBar, validateParty, pvCompositions: (...a) => pvCompositions(...a), pvValidComps: (...a) => pvValidComps(...a), PV, mapBarScore, mapBarScoreLinear, teamScoreMax, teamScoreParts, teamNeedsChip, scoreMember, coverageReward, ATTR_TABLE, GA, TEAM_NEED_PRESETS, CORE_PRESETS, MORE_PRESETS, scaledPresetNeeds, presetIdentities, applyPresetIdentities, forceExactTeamNeeds, alsoRolesOf, alsoRoleSkillOK, alsoRoleCount, isDedicatedControl, enforceExactRoleCounts, coerceLockPlan, evaluateBar, chainInfo, fit, analyzeTeam, effectiveRank, describe, titleRank, checkHeroLimits, rng, pool, isStanceSkill, wantsStance, stanceWhy, skillById, hydrateMember, hydrateParty, snapshotMember, teamPlan, isTrueInterrupt, validateLocks, isLocked, isBuildLocked, findNamedSkill, parseLockItems, reseatLocks, skillDamageTypes, skillDirectDamage, skillEfficiency, barDamageProfile, energyBudget, energyRating, barCombos, partyDamageMix, isDefenseOrUtility, attachQuality, setQualityGen,
     skillTypeOf, skillSubtypeOf, hasEffect, hasMech, pickArchetype, typeDiversityCap: diversityCap, skillTypeFromT, isRes, isHardRes, hardResReachable, ROLE_FLOOR, ROLE_TARGET, roleFloorOK, roleFloorShort, roleFitCount, barRole, isRealAllyHeal, isRealAllyProt, roleSkillOK, roleSkillCount, barUsedAttrs, drawMemberSetup, legalMainAttrs, SPIRIT_SPAM_MIN, isSpiritSpammer, cardRoleOf, HERO_PROF_ORDER, heroSortBucket, orderPartyHeroes, backlineSlots, HERO_ROLE_ORDER, heroRoleBucket, HERO_LINE_ORDER, heroLineBucket, ROLE_PICKER, isGenExcluded, resUaCombined, detectForceUAPlacement, normalizeSpecPairs, clampPartySpec, sanitizeSpecPrefs, isEnergySkill, isUnfundedProfessionSkill, attrCoveredByHandle, investedRank, qualifiesSpirits, effectiveTeamNeeds, presetIdentityQueue, enforceLocksFinal, analyzedRole, finalizeTeam, upkeepPips, basePips, netRegenPips, hasEnergyAnswer, upkeepIssue, displayRole, roleLabelOf, physKindOf, attackKind, normalizePhysRoles, reorderHeroes, applyHeroOrder, remapLabelsAfterOrder, isBanned, BANNED, resolveRandomProfessions, applyDefaultPhysKinds, hardResCount, hardResStatus, hardResTarget, MIN_HARD_RES, mergeTeamNeeds, teamNeedsCoverage, needContributors, teamNeedDefs, teamComboPairs, NEED_SKILL_MAX, isTeamCondRemoval, isTeamHexRemoval, isPartySpeed, isDamageProtection, playGuide, damageMixHave, MAX_PVE, memberLabel, memberShort, memberRole, skillLegalityErrors, attributeLegalityErrors, partyMemberErrors, partyWarnings, importTemplate, eliteOptions, replaceElite, skillOptions, replaceSkill, retuneLeftoverLine, mainAttrNotes,
     POOL_KEYS, POOL_LABEL, normSkillName, matchSkillName, suggestRole, poolShell, repairPoolBar, finishPoolMember, setPools, poolsLoaded, poolEntries, setIdeas, ideasLoaded, ideaSlot, barFeatures, FEATURE_KEYS, barStyle, setupPayoff, setupPayoffs, rulePenalties, usesGrip, tagSynergy, setSkillPrior, buildSkillPrior, evaluateBarLegacy, setLegacyScoring, SCORE_W, normPools, poolEntryFits, choosePoolBars, solveAttributes: (...a) => solveAttributes(...a) };
 });

@@ -46,13 +46,20 @@
     const on = !!(slots[i] && slots[i].buildLocked);
     return `<button type="button" class="build-lock${on ? ' on' : ''}" data-build-lock="${i}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${on ? 'Unlock this build' : 'Lock this entire build'}">${on ? LOCK_SVG : UNLOCK_SVG}<span class="blab">${on ? 'Locked' : 'Lock'}</span></button>`;
   }
+  // v420.69.49: every skill on a Build Card gets its own Customize button (not only the elite), so a regular
+  // skill can be swapped without chasing its info box. Disabled while the whole build is locked.
+  function customBtnHTML(i, slot, isElite) {
+    const frozen = !!(slots[i] && slots[i].buildLocked);
+    const label = isElite ? 'Customize Elite' : 'Customize';
+    return `<button type="button" class="sk-custom" data-custom="${i}" data-slot="${slot}" data-kind="${isElite ? 'elite' : 'skill'}"${frozen ? ' disabled title="Unlock the build to change this skill"' : ` title="${isElite ? 'Pick a different elite' : 'Pick a different skill for this slot'}"`} aria-label="${label}"><span class="cb-long">${label}</span><span class="cb-short" aria-hidden="true">✎</span></button>`;
+  }
   function skHTML(m, s, i, slot, withName) {
     const locked = skillLocked(i, slot, s.n) || !!(slots[i] && slots[i].buildLocked);
     const label = s.n + (locked ? ', locked. Double-tap to unlock.' : '. Double-tap to lock.');
     const cost = withName ? [s.en != null && s.en !== '' && s.en ? s.en + ' en' : '', s.ad ? s.ad + ' ad' : '', s.sa ? s.sa + '% hp' : '', s.ac != null ? (s.ac === 0.25 ? '¼s' : s.ac === 0.5 ? '½s' : s.ac === 0.75 ? '¾s' : s.ac === 1.5 ? '1½s' : s.ac + 's') + ' cast' : '', s.rc != null ? s.rc + 's rc' : ''].filter(Boolean).join(' · ') : '';
     const handleAttr = (m.equip && m.equip.secMod && m.equip.secMod.attr) || m.secMod || null;
     const handleCovered = !!(s.realAttr && handleAttr && s.realAttr === handleAttr);
-    return `<div class="sk${s.e ? ' elite' : ''}${s.v ? ' pve' : ''}${locked ? ' locked' : ''}${handleCovered ? ' handle-covered' : ''}" data-member="${i}" data-slot="${slot}" tabindex="0" role="button" aria-pressed="${locked ? 'true' : 'false'}" aria-label="${esc(label)}"><span class="sk-icon"><img src="${esc(s.i)}" alt="${esc(s.n)}" loading="lazy" draggable="false">${locked ? '<span class="lock-pad" aria-hidden="true">' + LOCK_SVG + '</span>' : ''}</span>${withName ? `<span class="sk-name">${esc(s.n)}</span>` : ''}${cost ? `<span class="sk-cost">${esc(cost)}</span>` : ''}${withName && s.e ? '<span class="tag" style="color:var(--elite)">Elite</span><button type="button" class="sk-custom" data-custom="'+i+'" data-slot="'+slot+'" data-kind="elite" title="Customize Elite">Customize Elite</button>' : ''}${withName && s.v ? '<span class="tag">PvE only</span>' : ''}${withName && handleCovered ? '<span class="tag handle-tag">handle +5</span>' : ''}</div>`;
+    return `<div class="sk${s.e ? ' elite' : ''}${s.v ? ' pve' : ''}${locked ? ' locked' : ''}${handleCovered ? ' handle-covered' : ''}" data-member="${i}" data-slot="${slot}" tabindex="0" role="button" aria-pressed="${locked ? 'true' : 'false'}" aria-label="${esc(label)}"><span class="sk-icon"><img src="${esc(s.i)}" alt="${esc(s.n)}" loading="lazy" draggable="false">${locked ? '<span class="lock-pad" aria-hidden="true">' + LOCK_SVG + '</span>' : ''}</span>${withName ? `<span class="sk-name">${esc(s.n)}</span>` : ''}${cost ? `<span class="sk-cost">${esc(cost)}</span>` : ''}${withName && s.e ? '<span class="tag" style="color:var(--elite)">Elite</span>' : ''}${withName && s.v ? '<span class="tag">PvE only</span>' : ''}${withName && handleCovered ? '<span class="tag handle-tag">handle +5</span>' : ''}${withName ? customBtnHTML(i, slot, !!s.e) : ''}</div>`;
   }
   function persistSession() {
     if (!S) return;
@@ -154,7 +161,7 @@
       const frozen = !!sl.buildLocked, plock = !!sl.profLocked;
       const dis = frozen || plock ? ' disabled' : '';
       const who = esc(slotLabel(i));
-      const tools = `<span class="slot-tools"><button type="button" class="slot-dice" data-dice="${i}"${frozen || plock ? ' disabled' : ''} title="Roll a new primary, secondary and main attribute for this party member" aria-label="Roll new professions and main attribute for ${who}">🎲</button><button type="button" class="slot-dice-gen" data-dice-gen="${i}"${frozen || plock ? ' disabled' : ''} title="Roll professions for this member and Generate the party" aria-label="Roll and Generate ${who}">🎲▶</button><button type="button" class="slot-plock${plock ? ' on' : ''}" data-plock="${i}"${frozen ? ' disabled' : ''} aria-pressed="${plock ? 'true' : 'false'}" title="${plock ? 'This slot is locked, including Random (Generate still rolls Random fields). Tap to unlock.' : 'Lock these settings. Random stays Random and still rolls fresh on Generate.'}" aria-label="${plock ? 'Unlock' : 'Lock'} professions and main attribute for ${who}">🔒</button></span>`;
+      const tools = `<span class="slot-tools"><button type="button" class="slot-dice" data-dice="${i}"${frozen || plock ? ' disabled' : ''} title="Roll a new primary, secondary and main attribute for this party member" aria-label="Roll new professions and main attribute for ${who}">🎲</button><button type="button" class="slot-dice-gen" data-dice-gen="${i}"${frozen || plock ? ' disabled' : ''} title="Roll new professions for this member and re-roll only this member. The rest of the party stays." aria-label="Roll and re-roll ${who} only">🎲▶</button><button type="button" class="slot-plock${plock ? ' on' : ''}" data-plock="${i}"${frozen ? ' disabled' : ''} aria-pressed="${plock ? 'true' : 'false'}" title="${plock ? 'This slot is locked, including Random (Generate still rolls Random fields). Tap to unlock.' : 'Lock these settings. Random stays Random and still rolls fresh on Generate.'}" aria-label="${plock ? 'Unlock' : 'Lock'} professions and main attribute for ${who}">🔒</button></span>`;
       const ROLE_OPTS = E.ROLE_PICKER.concat(sl.wantedRole === 'physical' ? [['physical', 'Physical (melee or ranged)']] : []); // v31 order (Aaron)
       const roleVal = (!sl.wantedRole || sl.wantedRole === 'any') ? 'random' : sl.wantedRole; // [req 5] legacy 'any' shows as Random
       const roleSel = `<label class="slot-role">Role<br><select data-i="${i}" data-k="wantedRole"${frozen ? ' disabled' : ''}>${ROLE_OPTS.map(([v,l]) => `<option value="${v}"${v === roleVal ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
@@ -216,7 +223,15 @@
   $('#slots').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
     if (b.dataset.dice != null) rollMember(+b.dataset.dice);
-    if (b.dataset.diceGen != null) { rollMember(+b.dataset.diceGen); run(null); }
+    if (b.dataset.diceGen != null) {
+      // v420.69.49: 🎲▶ rolls this member's professions and re-rolls only this
+      // member; the rest of the party stays. Before the first Generate (or after
+      // the party size changed) there is no party to keep, so it builds them all.
+      const di = +b.dataset.diceGen;
+      rollMember(di);
+      if (result && result.members && result.members.length === slots.length && result.members[di]) run({ members: result.members, allegiance: result.allegiance, reroll: di });
+      else run(null);
+    }
     if (b.dataset.plock != null) toggleProfLock(+b.dataset.plock);
   });
   $('#slots').addEventListener('change', e => {
@@ -288,26 +303,19 @@
     if (typeof E.scaledPresetNeeds === 'function') return E.scaledPresetNeeds(name, size);
     return JSON.parse(JSON.stringify(TEAM_NEED_PRESETS[name]));
   }
-  function applyPresetToSlots(name) {
-    if (!name || name === 'Custom' || typeof E.applyPresetIdentities !== 'function') return;
-    const tn = Object.assign({ preset: name }, presetNeeds(name) || {});
-    const next = E.applyPresetIdentities(currentSpec(), { teamNeeds: tn });
-    next.forEach((x, i) => {
-      if (!slots[i] || slots[i].buildLocked || slots[i].profLocked) return;
-      if (!(slots[i].profSource === 'user' && slots[i].primary !== 'Random')) {
-        if (x.primary && x.primary !== 'Random') {
-          slots[i].primary = x.primary;
-          slots[i].secondary = x.secondary || slots[i].secondary;
-          slots[i].profSource = 'preset';
-        }
-      }
-      if (slots[i].roleSource !== 'user' || !slots[i].wantedRole || slots[i].wantedRole === 'any' || slots[i].wantedRole === 'random') {
-        if (x.requestedRole) {
-          slots[i].wantedRole = x.requestedRole;
-          slots[i].roleSource = 'preset';
-        }
-      }
+  // 420.69.49 (AMG): picking a team style no longer writes its professions and roles into the party slots. The slots
+  // stay on Random and the style still shapes every Generate: the engine draws the style's builds for Random slots
+  // at Generate time (applyPresetIdentities). A slot the user set, or locked, is never touched. Any slot an older
+  // version stamped with a style's pick goes back to Random here too.
+  function clearPresetStamps() {
+    slots.forEach(sl => {
+      if (!sl || sl.buildLocked) return;
+      if (sl.profSource === 'preset' && !sl.profLocked) { sl.primary = 'Random'; sl.secondary = 'Random'; sl.profSource = 'random'; }
+      if (sl.roleSource === 'preset') { sl.wantedRole = 'random'; sl.roleSource = 'user'; }
     });
+  }
+  function applyPresetToSlots(name) {
+    clearPresetStamps();
   }
 
   // Team Needs rows (12-11). Labels, hints and what each row counts (members, skills or combos) come from the engine,
@@ -320,11 +328,19 @@
     { key: 'physical', label: 'Physical' },
     { key: 'caster', label: 'Caster Damage' },
     { key: 'conditions', label: 'Conditions' },
+    { key: 'hexes', label: 'Hexes' },
     { key: 'spirits', label: 'Spirits' },
     { key: 'minions', label: 'Minions' }
   ];
-  const NEED_ADV = ['meleePhysical', 'rangedPhysical', 'interrupts', 'snares', 'speed', 'energy', 'enchantmentRemoval', 'damageProtection', 'healingSupport', 'teamCombos'].map(needSpec);
+  // 420.69.49: Team Combos is no longer offered (a saved count is dropped, so it never applies unseen).
+  const NEED_ADV = ['meleePhysical', 'rangedPhysical', 'interrupts', 'snares', 'speed', 'energy', 'enchantmentRemoval', 'damageProtection', 'healingSupport'].map(needSpec);
   const ADV_KEYS = NEED_ADV.map(x => x.key);
+  // 420.69.49 (AMG): every row that counts members sits in the Members section; rows that count skills get their own
+  // Skills section. The saved data keeps its old shape (damage / advanced), only the screen groups change.
+  const NEED_MEMBER_GRID = NEED_MIX.map(x => Object.assign(needSpec(x.key), { label: x.label, group: 'damage' }))
+    .concat(NEED_ADV.filter(x => x.unit === 'members').map(x => Object.assign({}, x, { group: 'advanced' })));
+  const NEED_SKILL_ROWS = NEED_ADV.filter(x => x.unit !== 'members');
+  const SKILL_KEYS = NEED_SKILL_ROWS.map(x => x.key);
   function needMax(key) {
     const d = needSpec(key);
     if (key === 'forceUA') return Math.max(0, size - 1); // never on the player
@@ -338,7 +354,7 @@
       preset: src.preset || 'Custom',
       healers: src.healers | 0, protectors: src.protectors | 0, hardRes: src.hardRes | 0, forceUA: src.forceUA | 0,
       condRemoval: src.condRemoval | 0, hexRemoval: src.hexRemoval | 0,
-      damage: { physical: d.physical | 0, caster: d.caster | 0, conditions: d.conditions | 0, spirits: d.spirits | 0, minions: d.minions | 0 },
+      damage: { physical: d.physical | 0, caster: d.caster | 0, conditions: d.conditions | 0, hexes: d.hexes | 0, spirits: d.spirits | 0, minions: d.minions | 0 },
       advanced: adv,
       heroAI: !!src.heroAI, favorAoe: !!src.favorAoe
     };
@@ -450,12 +466,14 @@
     const reqs = $('#needReqs');
     if (reqs) reqs.innerHTML = NEED_REQS.map(spec => needRow(spec, 'root', teamNeeds[spec.key] | 0, itemOf(spec.key), !!cov)).join('');
     const mix = $('#needMix');
-    if (mix) mix.innerHTML = `<span class="lbl">Damage Mix <small>members</small></span><div class="mix-grid">${NEED_MIX.map(spec => {
-      const it = itemOf(spec.key), val = teamNeeds.damage[spec.key] | 0;
-      return `<div class="mix-item${val > 0 ? '' : ' off'}"><span>${esc(spec.label)}</span><div class="stat">${needFlag(it)}${cov && it ? `<span class="have${val > 0 ? '' : ' has'}" title="Party has ${it.have}${val > 0 ? ' of ' + val : ''}">${val > 0 ? it.have + '/' + val : 'has ' + it.have}</span>` : ''}${stepperHTML('damage', spec.key, val, size, spec.label)}</div></div>`;
+    if (mix) mix.innerHTML = `<span class="lbl">Damage and support <small>members</small></span><div class="mix-grid">${NEED_MEMBER_GRID.map(spec => {
+      const it = itemOf(spec.key), val = (spec.group === 'damage' ? teamNeeds.damage[spec.key] : teamNeeds.advanced[spec.key]) | 0;
+      const open = openNeed === spec.key && !!cov;
+      const tapAttrs = cov ? ` tabindex="0" role="button" aria-expanded="${open ? 'true' : 'false'}"` : '';
+      return `<div class="mix-item${val > 0 ? '' : ' off'}${open ? ' open' : ''}" data-need="${spec.key}"${tapAttrs} title="${esc(spec.hint + (cov ? ' Tap to see who covers this.' : ''))}"><span>${esc(spec.label)}</span><div class="stat">${needFlag(it)}${cov && it ? `<span class="have${val > 0 ? '' : ' has'}" title="Party has ${it.have}${val > 0 ? ' of ' + val : ''}">${val > 0 ? it.have + '/' + val : 'has ' + it.have}</span>` : ''}${stepperHTML(spec.group, spec.key, val, size, spec.label)}</div></div>${open ? `<div class="mix-who">${needDetail(spec, it)}</div>` : ''}`;
     }).join('')}</div>`;
     const adv = $('#needAdvReqs');
-    if (adv) adv.innerHTML = NEED_ADV.map(spec => needRow(spec, 'advanced', teamNeeds.advanced[spec.key] | 0, itemOf(spec.key), !!cov)).join('');
+    if (adv) adv.innerHTML = NEED_SKILL_ROWS.map(spec => needRow(spec, 'advanced', teamNeeds.advanced[spec.key] | 0, itemOf(spec.key), !!cov)).join('');
     const hai = $('#heroAI'), fao = $('#favorAoe');
     if (hai) { hai.classList.toggle('on', teamNeeds.heroAI); hai.setAttribute('aria-pressed', teamNeeds.heroAI ? 'true' : 'false'); }
     if (fao) { fao.classList.toggle('on', teamNeeds.favorAoe); fao.setAttribute('aria-pressed', teamNeeds.favorAoe ? 'true' : 'false'); }
@@ -466,7 +484,7 @@
       else if (!miss.length) text = 'All ' + asked.length + ' Team Need' + (asked.length === 1 ? ' is' : 's are') + ' met.';
       else text = (asked.length - miss.length) + ' of ' + asked.length + ' Team Needs met. ' + (miss.some(x => x.over) ? 'Check: ' : 'Not met: ') + miss.map(x => x.label + (x.over ? ' (too many)' : '')).join(', ') + '. Generate again or change a count.';
       const advDet = document.getElementById('needAdvanced');
-      if (advDet && miss.some(x => ADV_KEYS.includes(x.key))) advDet.open = true;
+      if (advDet && miss.some(x => SKILL_KEYS.includes(x.key))) advDet.open = true;
     }
     ['needMetLine', 'needMetPin'].forEach(id => {
       const line = document.getElementById(id);
@@ -502,12 +520,12 @@
       // 12-11: these two change how bars are built, not any count, so the chosen style stays selected.
       if (e.target.id === 'heroAI') { teamNeeds.heroAI = !teamNeeds.heroAI; renderTeamNeeds(); saveNeeds(); return; }
       if (e.target.id === 'favorAoe') { teamNeeds.favorAoe = !teamNeeds.favorAoe; renderTeamNeeds(); saveNeeds(); return; }
-      const row = e.target.closest('.req[data-need][role="button"]');
+      const row = e.target.closest('.req[data-need][role="button"], .mix-item[data-need][role="button"]');
       if (row && !e.target.closest('.stepper') && !e.target.closest('.need-who')) { openNeed = openNeed === row.dataset.need ? null : row.dataset.need; renderTeamNeeds(); }
     });
     box.addEventListener('keydown', e => {
-      const row = e.target.closest('.req[data-need][role="button"]');
-      if (row && e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openNeed = openNeed === row.dataset.need ? null : row.dataset.need; renderTeamNeeds(); const again = box.querySelector(`.req[data-need="${row.dataset.need}"]`); if (again) again.focus(); }
+      const row = e.target.closest('.req[data-need][role="button"], .mix-item[data-need][role="button"]');
+      if (row && e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openNeed = openNeed === row.dataset.need ? null : row.dataset.need; renderTeamNeeds(); const again = box.querySelector(`[data-need="${row.dataset.need}"][role="button"]`); if (again) again.focus(); }
     });
     syncHiddenMins();
     renderTeamNeeds();
@@ -750,6 +768,7 @@
       });
     }
     renderSlots();
+    r.stylePreset = runPreset;
     result = r; lastSpec = currentSpec();
     // [v420.69.32] per-generation reset removed: settings persist until changed or Reset is tapped.
     const note = pendingStatusNote; pendingStatusNote = '';
@@ -913,6 +932,7 @@
     document.body.appendChild(back);
     const c = document.getElementById('resUaCancel'); if (c) c.focus();
   }
+  let runPreset = ''; // the team style in force when the shown party was generated (for the team plan)
   function run(prev, opts) {
     opts = opts || {};
     if (!opts.resUaOk && (prev == null || prev.reroll == null) && typeof E.resUaCombined === 'function') {
@@ -937,6 +957,7 @@
     const spec = currentSpec();
     const prevArg = prev || (result && spec.some(s => s.buildLocked) ? { members: result.members, allegiance: result.allegiance } : null);
     const sets = settings();
+    runPreset = (teamNeeds && teamNeeds.preset) || '';
     const handle = { cancelled: false, useWorker: false, onMessage: null, job: ++gaJobSeq };
     gaActive = handle;
     const genBtn = document.getElementById('generate');
@@ -1167,6 +1188,7 @@
     if (slotList && slotList.length) {
       size = slotList.length;
       slots = slotList.map(x => ({ primary: x.primary, secondary: x.secondary || 'None', preferred: x.preferred || '', locked: (x.locked || []).slice(), buildLocked: !!x.buildLocked, profLocked: !!x.profLocked, allowPveOnly: !!x.allowPveOnly, wantedRole: (!x.wantedRole || x.wantedRole === 'any') ? 'random' : x.wantedRole, profSource: x.profSource || (x.primary === 'Random' ? 'random' : 'user'), roleSource: x.roleSource || 'user', keepProfOnReroll: !!x.keepProfOnReroll }));
+      clearPresetStamps();
       renderSlots();
     }
     if (teamNeeds) { capNeedsToSize(); syncHiddenMins(); renderTeamNeeds(); } // 12-11: an older save may ask for more members than the party has
@@ -1823,20 +1845,19 @@
             const r = el.getBoundingClientRect();
             if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) { target = el; break; }
           }
-          if (!target) return;
-          const r = target.getBoundingClientRect();
+          if (!target) { st.to = null; return; }
+          // v420.69.49: dropping on a card takes that card's place. The old
+          // left-half/right-half rule turned most side-by-side drops into
+          // no-ops (dropping on the near half of a neighbour put the card
+          // back where it was), so left/right drags seemed not to work.
           st.to = +target.dataset.member;
-          st.dropWhere = ev.clientX < r.left + r.width / 2 ? 'before' : 'after';
-          target.classList.add(st.dropWhere === 'before' ? 'drop-before' : 'drop-after');
+          target.classList.add(st.to > st.from ? 'drop-after' : 'drop-before');
         },
         onEnd: (ev, st) => {
           wrap.querySelectorAll('.card.drop-before, .card.drop-after, .card.is-dragging').forEach(el => el.classList.remove('drop-before', 'drop-after', 'is-dragging'));
           if (st.to == null || st.to === 0 || st.from == null || st.from === 0) return;
-          let to = st.to;
-          if (st.dropWhere === 'after' && to < st.from) to += 1;
-          if (st.dropWhere === 'before' && to > st.from) to -= 1;
-          if (to === st.from) return;
-          applyHeroReorder(st.from, to);
+          if (st.to === st.from) return;
+          applyHeroReorder(st.from, st.to);
         }
       });
     });
@@ -1968,7 +1989,18 @@
     }).join('');
     return `<div class="team-head"><h3>Team <small>${ms.length} member${ms.length > 1 ? 's' : ''} · team score <span id="teamScoreVal" title="${esc('Average build score of the party members (1–10). Needs met counts the Team Needs you set. Team basics the party lacks (a heal, energy support, removal, damage, control) are listed under Analysis, Gaps.' + ((teamParts() || {}).needsMissing && (teamParts() || {}).needsMissing.length ? ' Missing: ' + teamParts().needsMissing.join(', ') + '.' : ''))}">${esc(teamText())}</span></small></h3><div class="team-acts"><button class="star-team${S && S.isTeamStarred(ms) ? ' on' : ''}" title="Favorite this team" aria-pressed="${S && S.isTeamStarred(ms) ? 'true' : 'false'}">★ Favorite Team</button><button class="saveAll" title="Download all builds as skill template files (one zip; unzip into the game's Templates\\Skills folder in Documents)">Save All Builds</button></div></div>
       <p class="lock-hint">Double-tap a skill to lock it.</p>
-      <div class="tsummary">${chips}</div>${missed}<div class="trows">${rows}</div>`;
+      <div class="tsummary">${chips}</div>${missed}<div class="trows">${rows}</div>${teamPlanHTML(ms)}`;
+  }
+  // 420.69.49 (AMG): a group summary under the skill bars of how the team should operate together.
+  function teamPlanHTML(ms) {
+    if (typeof E.teamPlan !== 'function') return '';
+    let lines = [];
+    try {
+      const preset = (result && result.stylePreset != null) ? result.stylePreset : ((teamNeeds && teamNeeds.preset) || '');
+      lines = E.teamPlan(ms, { preset, nameOf: i => (realName(ms[i], i) || 'Member ' + (i + 1)) + ' (' + profAbbr(ms[i]) + ')' });
+    } catch (e) { lines = []; }
+    if (!lines.length) return '';
+    return `<section class="team-plan" aria-label="How the team plays"><h3>How the team plays</h3><ul>${lines.map(l => `<li><b>${esc(l.head)}</b> ${esc(l.text)}</li>`).join('')}</ul></section>`;
   }
   // Team score: average build score out of 10 plus "Needs met k/n" (NB-14; the joint scorer is gone).
   function fmtScore(v) {
@@ -2010,6 +2042,28 @@
     if (pendingHistory) { pendingHistory = false; recordHistory(); }
     persistSession();
   }
+  // 420.69.49: keep the skill info box inside the window at every Text Size. The wide layout zooms <body>, and the box
+  // lives in <body>, so its left/top are scaled by that zoom: measure where it really lands and how far 100 CSS px
+  // moves it, then place it in window pixels. Works with either way a browser reports zoomed boxes.
+  function placeTip(tip, r) {
+    const vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+    tip.style.maxHeight = ''; tip.style.overflowY = '';
+    tip.style.left = '0px'; tip.style.top = '0px';
+    const a = tip.getBoundingClientRect();
+    tip.style.left = '100px';
+    const b = tip.getBoundingClientRect();
+    const k = (b.left - a.left) / 100 || 1; // window px per CSS px of left/top
+    let w = a.width, h = a.height;
+    if (h > vh - 2 * pad) { tip.style.maxHeight = ((vh - 2 * pad) / k) + 'px'; tip.style.overflowY = 'auto'; h = vh - 2 * pad; }
+    let left = r.left;
+    if (left + w > vw - pad) left = vw - pad - w;
+    left = Math.max(pad, left);
+    // below the icon when it fits, above when it fits there, else as low as the window allows
+    let top = r.bottom + 8;
+    if (top + h > vh - pad) top = r.top - 8 - h >= pad ? r.top - 8 - h : Math.max(pad, vh - pad - h);
+    tip.style.left = ((left - a.left) / k) + 'px';
+    tip.style.top = ((top - a.top) / k) + 'px';
+  }
   function render() {
     const ms = result.members;
     $('#cards').innerHTML = ms.map(card).join('');
@@ -2027,18 +2081,11 @@
       // fight the delayed double-tap window. pinTip() calls show with a plain
       // object, not a MouseEvent, so the delayed tooltip still appears.
       if (e instanceof MouseEvent && (Date.now() - lastTouchClose < 700 || Date.now() - lastTouchAt < 700)) return;
+      // 420.69.49: a box pinned open (to reach its Customize button) stays on its skill while the mouse crosses others.
+      if (pinned && pinned !== el && e instanceof MouseEvent) return;
       tip.innerHTML = el._tipHTML;
       tip.style.display = 'block';
-      const r = el.getBoundingClientRect();
-      let left = r.left;
-      const w = tip.offsetWidth || 340, h = tip.offsetHeight || 0;
-      if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8;
-      tip.style.left = Math.max(8, left) + 'px';
-      // keep it on screen: show above the icon when there is no room below
-      let top = r.bottom + 8 + h > window.innerHeight && r.top - 8 - h >= 0 ? r.top - 8 - h : r.bottom + 8;
-      // v420.69-14: never let the box (and the elite's Customize button) run off the bottom of the screen
-      if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - h);
-      tip.style.top = top + 'px';
+      placeTip(tip, el.getBoundingClientRect());
     };
     // Touch screens: a tap pins the tooltip (the browser sends mouseleave as soon as the finger lifts);
     // the next tap elsewhere or a scroll closes it.
@@ -2125,6 +2172,8 @@
     const tip = document.getElementById('skillTip'); if (tip) tip.classList.add('pinned');
   }
   function skillFromEvent(e) {
+    // A press on a skill's own Customize button is not a tap on the skill (no pin, no double-tap lock).
+    if (e.target && e.target.closest && e.target.closest('button.sk-custom')) return null;
     return (e.target && e.target.closest && e.target.closest('.sk[data-member]')) || null;
   }
   function cancelTipDelay() { if (tipDelay) { clearTimeout(tipDelay); tipDelay = null; } }
