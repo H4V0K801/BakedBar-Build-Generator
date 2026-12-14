@@ -57,7 +57,10 @@
   function deviceLine() {
     var ua = navigator.userAgent || '';
     var m = ua.match(/Android [^;)]+(;[^;)]*)?/);
-    return m ? m[0].replace(/;\s*wv$/, '').trim() : 'not Android';
+    if (m) return m[0].replace(/;\s*wv$/, '').trim();
+    var w = ua.match(/Windows NT [\d.]+/); // 420.69.48: the Windows app
+    if (w) return w[0] + (/Electron\//.test(ua) ? ' (BakedBar for Windows)' : '');
+    return 'not Android';
   }
   function feedbackHref() {
     var subject = 'BakedBar feedback (v' + VERSION + ')';

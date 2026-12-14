@@ -1,3 +1,15 @@
+# BakedBar for Windows 420.69.48
+
+The same 420.69.48 app as a Windows program: `BakedBar-Setup-420.69.48.exe` (installer) and `BakedBar-420.69.48-Portable.exe` (runs without installing). The Android app is unchanged.
+
+| Change | Where |
+|---|---|
+| **Windows app.** An Electron 45 window around `www/`, served from a private secure origin so everything works as in a browser (Generate's background search, Copy, Favorites, History and settings kept between runs). Dark window with no white flash, BakedBar icon, remembers its size and position, one window at a time. Save opens a Save dialog in Documents\Guild Wars\Templates\Skills when that folder exists. Web links and Give feedback open in the default browser and mail app. Menu (Alt) with Generate (Ctrl+G), zoom, full screen, How to use (F1), About, Privacy Policy and Give feedback. No network calls. | `desktop/main.js`, `desktop/package.json` |
+| **Installer.** Per-user, no administrator prompt: welcome page, Start Menu shortcut, optional desktop shortcut, choice of folder, "Open BakedBar now" at the end, and an entry in Settings > Apps. Updating asks you to close BakedBar if it's open; uninstalling asks before deleting your Favorites, History and settings. | `desktop/installer.nsi`, `desktop/build/` |
+| **Feedback email names Windows.** The Give feedback email's Device line says the Windows version (it said "not Android"). | `www/tipjar.js` (`deviceLine`) |
+
+Tested on this code: the packaged app (the same app.asar the Windows exe runs) driven on Linux Electron, 22 checks: loads, Generate works through the background search, 8 build cards, Copy puts the template code on the clipboard, Save asks where to save and starts in the Guild Wars templates folder when it exists, email and web links open outside, the app stays on its page, menu, settings kept after a restart, window size remembered, Privacy Policy, no page errors, no Content-Security-Policy errors, no network calls. The exe and installer carry the icon and version 420.69.48.0. They have not been run on Windows itself (no Windows machine where this was built), and they aren't code-signed.
+
 # BakedBar 420.69.48: tip popup at app start
 
 versionCode 4206948 / versionName 420.69.48. Everything in 420.69.47 below is included. Web code only: no native code, permissions or Play settings changed.
