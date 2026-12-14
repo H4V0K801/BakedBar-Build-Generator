@@ -9,6 +9,7 @@
   const $ = s => document.querySelector(s), esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const emptySlot = () => ({ primary: 'Random', secondary: 'Random', preferred: '', locked: [], buildLocked: false, profLocked: false, allowPveOnly: false, wantedRole: 'random', profSource: 'random', roleSource: 'user', keepProfOnReroll: false }); // [req 5] default role = Random
   let size = 8, slots = Array.from({ length: 8 }, emptySlot), result = null, lastSpec = null, skipHistory = false;
+  let neverUse = []; // 420.69.49 (AMG): skills Generate, Re-roll and Customize leave out (saved with the settings)
   if (slots[0]) slots[0].allowPveOnly = true;
 
   function availableAttrs(primary, secondary) {
@@ -288,6 +289,10 @@
     if ($('#heroLimits')) $('#heroLimits').checked = false;
     if ($('#pets')) $('#pets').checked = false;
     if ($('#insignias')) $('#insignias').value = 'classic';
+    if ($('#hardMode')) $('#hardMode').checked = false;
+    if ($('#noRepeatElites')) $('#noRepeatElites').checked = false;
+    if ($('#allegiance')) $('#allegiance').value = '';
+    // the Never Use list is a personal list (skills not unlocked), so Reset keeps it
     syncHiddenMins();
     renderSlots();
     renderTeamNeeds();
@@ -333,7 +338,7 @@
     { key: 'minions', label: 'Minions' }
   ];
   // 420.69.49: Team Combos is no longer offered (a saved count is dropped, so it never applies unseen).
-  const NEED_ADV = ['meleePhysical', 'rangedPhysical', 'interrupts', 'snares', 'speed', 'energy', 'enchantmentRemoval', 'damageProtection', 'healingSupport'].map(needSpec);
+  const NEED_ADV = ['meleePhysical', 'rangedPhysical', 'interrupts', 'snares', 'speed', 'energy', 'enchantmentRemoval', 'damageProtection', 'healingSupport', 'selfSufficient'].filter(k => k !== 'selfSufficient' || NEED_DEFS[k]).map(needSpec);
   const ADV_KEYS = NEED_ADV.map(x => x.key);
   // 420.69.49 (AMG): every row that counts members sits in the Members section; rows that count skills get their own
   // Skills section. The saved data keeps its old shape (damage / advanced), only the screen groups change.
@@ -681,6 +686,11 @@
     avoidSkills: (result && result.members && !result._stale) ? [...new Set(result.members.flatMap(m => (m && m.bar || []).map(s => s && s.n).filter(Boolean)))] : [],
     avoidBars: rememberShownBars(),
     pinHeroOrder: !!(typeof layoutState !== 'undefined' && layoutState && layoutState.pinHeroOrder),
+    // 420.69.49 (AMG): new options
+    hardMode: !!($('#hardMode') && $('#hardMode').checked),
+    noRepeatElites: !!($('#noRepeatElites') && $('#noRepeatElites').checked),
+    allegiance: ($('#allegiance') && $('#allegiance').value) || '',
+    neverUse: neverUse.slice(),
   });
   // v420.69-20: always draw from Random, Pre-made and PvXwiki (the old "all three ticked" mix).
   function needsPools() { return true; }
@@ -1167,6 +1177,10 @@
       if (st.pets != null && $('#pets')) $('#pets').checked = !!st.pets;
       if ($('#pinHeroOrder') && typeof layoutState !== 'undefined' && layoutState) $('#pinHeroOrder').checked = !!layoutState.pinHeroOrder;
       if (st.insignias && $('#insignias')) $('#insignias').value = st.insignias;
+      if ($('#hardMode')) $('#hardMode').checked = !!st.hardMode;
+      if ($('#noRepeatElites')) $('#noRepeatElites').checked = !!st.noRepeatElites;
+      if ($('#allegiance')) $('#allegiance').value = (st.allegiance === 'K' || st.allegiance === 'L') ? st.allegiance : '';
+      if (Array.isArray(st.neverUse)) setNeverUse(st.neverUse);
       const mins = st.minimums || {};
       const setn = (id, v) => { if ($(id) && v != null) $(id).value = v; };
       setn('#minHealers', mins.healers); setn('#minProtectors', mins.protectors);
@@ -1364,7 +1378,7 @@
   setView(localStorage.getItem('gwTab') || 'team');
   // v420.69-28: resizable panes, section/card drag, zoom, persisted layout.
   const LAYOUT_KEY = 'gwLayout';
-  const SECTION_IDS = ['party-size', 'party-members', 'options', 'team-needs'];
+  const SECTION_IDS = ['party-size', 'party-members', 'options', 'never-use', 'team-needs'];
   const SIDEBAR_MIN = 280;
   const SIDEBAR_DEFAULT = 400;
   const ZOOM_MIN = 90, ZOOM_MAX = 150, ZOOM_STEP = 10;
@@ -1429,7 +1443,12 @@
   function normalizedSectionOrder() {
     const order = [];
     (layoutState.sectionOrder || []).forEach(id => { if (SECTION_IDS.includes(id) && !order.includes(id)) order.push(id); });
-    SECTION_IDS.forEach(id => { if (!order.includes(id)) order.push(id); });
+    // A section added in a newer version goes right after the one before it in the default order.
+    SECTION_IDS.forEach((id, k) => {
+      if (order.includes(id)) return;
+      const prev = k > 0 ? order.indexOf(SECTION_IDS[k - 1]) : -1;
+      order.splice(prev >= 0 ? prev + 1 : order.length, 0, id);
+    });
     return order;
   }
   function placeSections(wide) {
@@ -1897,15 +1916,16 @@
       <div class="tt-desc">${esc(E.describe(s, rank)).replace(/\n/g, '<br>')}</div>
       ${s.tg && s.tg.use ? '<div class="tt-roles">Tip: ' + esc(s.tg.use) + '</div>' : ''}
       ${s.tg ? '<div class="tt-roles">Strength: ' + '\u2605'.repeat(s.tg.pow) + '\u2606'.repeat(5 - s.tg.pow) + '</div>' : ''}
-      ${roles(s) ? '<div class="tt-roles">Roles: ' + esc(roles(s)) + '</div>' : ''}${i != null && slot != null ? customizeHTML(i, slot, !!s.e) : ''}`;
+      ${roles(s) ? '<div class="tt-roles">Roles: ' + esc(roles(s)) + '</div>' : ''}${i != null && slot != null ? customizeHTML(i, slot, !!s.e, s.n) : ''}`;
   }
   // v420.69-14 (Aaron, t220u): the elite's info box gets a Customize button that lists every elite this party member
   // can bring (primary and secondary, grouped by attribute). A build-locked member must be unlocked first.
-  function customizeHTML(i, slot, isElite) {
+  function customizeHTML(i, slot, isElite, name) {
     const frozen = !!(slots[i] && slots[i].buildLocked);
     const label = isElite ? 'Customize Elite' : 'Customize';
     const lockHint = isElite ? 'Unlock the build to change its elite.' : 'Unlock the build to change this skill.';
-    return `<div class="tt-acts"><button type="button" class="tt-custom" data-custom="${i}" data-slot="${slot}" data-kind="${isElite ? 'elite' : 'skill'}"${frozen ? ' disabled' : ''}>${label}</button>${frozen ? '<small class="tt-hint-lock">' + lockHint + '</small>' : '<small class="tt-hint">Click the skill to keep this box open.</small>'}</div>`;
+    const banBtn = name ? (neverUse.includes(name) ? '<button type="button" class="tt-ban on" disabled>On Never Use</button>' : `<button type="button" class="tt-ban" data-ban-name="${esc(name)}" title="Add ${esc(name)} to your Never Use list">Never use</button>`) : '';
+    return `<div class="tt-acts"><button type="button" class="tt-custom" data-custom="${i}" data-slot="${slot}" data-kind="${isElite ? 'elite' : 'skill'}"${frozen ? ' disabled' : ''}>${label}</button>${banBtn}${frozen ? '<small class="tt-hint-lock">' + lockHint + '</small>' : '<small class="tt-hint">Click the skill to keep this box open.</small>'}</div>`;
   }
   // Individual build score (the engine's per-bar score for this party member, with the party around it). Same one-decimal
   // format as the team score in the status line; hidden when an old record has no usable number.
@@ -2349,6 +2369,92 @@
       return true;
     } catch (e) { return false; }
   }
+  // ---------- Never Use list (420.69.49, AMG) ----------
+  const BAN_SKILLS = (() => {
+    const seen = new Set(), out = [];
+    (window.GW_SKILLS || []).forEach(s => { if (s && s.n && !seen.has(s.n)) { seen.add(s.n); out.push({ n: s.n, p: s.p, i: s.i, e: !!s.e, v: !!s.v, key: s.n.toLowerCase().replace(/["'!.,]/g, '') }); } });
+    return out.sort((a, b) => a.key.localeCompare(b.key));
+  })();
+  const banSkill = name => BAN_SKILLS.find(x => x.n === name) || null;
+  function setNeverUse(list) {
+    const known = new Set(BAN_SKILLS.map(x => x.n));
+    neverUse = [...new Set((list || []).filter(n => typeof n === 'string' && (known.has(n) || !BAN_SKILLS.length)))];
+    if (typeof E.setUserBans === 'function') E.setUserBans(neverUse);
+    renderNeverUse();
+  }
+  function addNeverUse(name) {
+    if (!name || neverUse.includes(name)) return;
+    neverUse.push(name);
+    // a lock on that skill would ask for it back, so it goes too
+    slots.forEach(sl => {
+      if (!sl || !Array.isArray(sl.locked) || !sl.locked.length) return;
+      sl.locked = sl.locked.filter(item => { const p = (E.parseLockItems([item]) || [])[0]; return !(p && p.n === name); });
+    });
+    if (typeof E.setUserBans === 'function') E.setUserBans(neverUse);
+    renderNeverUse();
+    persistSession();
+  }
+  function removeNeverUse(name) {
+    neverUse = neverUse.filter(n => n !== name);
+    if (typeof E.setUserBans === 'function') E.setUserBans(neverUse);
+    renderNeverUse();
+    persistSession();
+  }
+  function renderNeverUse() {
+    const box = document.getElementById('banList'); if (!box) return;
+    if (!neverUse.length) { box.innerHTML = '<p class="ban-empty">No skills on your list.</p>'; return; }
+    box.innerHTML = `<p class="ban-count">${neverUse.length} skill${neverUse.length === 1 ? '' : 's'} never used</p><div class="ban-chips">${neverUse.map(n => {
+      const k = banSkill(n);
+      return `<span class="ban-chip${k && k.e ? ' elite' : ''}">${k && k.i ? `<img src="${esc(k.i)}" alt="" loading="lazy" draggable="false">` : ''}<span>${esc(n)}</span><button type="button" data-unban="${esc(n)}" aria-label="Take ${esc(n)} off the list" title="Take it off the list">✕</button></span>`;
+    }).join('')}</div>`;
+  }
+  (function wireNeverUse() {
+    const input = document.getElementById('banSearch'), list = document.getElementById('banSuggest'), box = document.getElementById('banList');
+    if (!input || !list) return;
+    let hits = [], active = -1;
+    const close = () => { list.hidden = true; list.innerHTML = ''; hits = []; active = -1; input.setAttribute('aria-expanded', 'false'); };
+    const paint = () => {
+      list.innerHTML = hits.map((k, j) => `<div class="ban-opt${j === active ? ' on' : ''}${k.e ? ' elite' : ''}" role="option" id="banOpt${j}" aria-selected="${j === active ? 'true' : 'false'}" data-pick="${esc(k.n)}">${k.i ? `<img src="${esc(k.i)}" alt="" loading="lazy" draggable="false">` : ''}<span class="bn">${esc(k.n)}</span><small>${esc(k.p || '')}${k.e ? ' · Elite' : ''}${k.v ? ' · PvE' : ''}</small></div>`).join('') || '<div class="ban-none">No skill by that name.</div>';
+      list.hidden = false; input.setAttribute('aria-expanded', 'true');
+      if (active >= 0) input.setAttribute('aria-activedescendant', 'banOpt' + active); else input.removeAttribute('aria-activedescendant');
+    };
+    const search = () => {
+      const q = input.value.toLowerCase().replace(/["'!.,]/g, '').trim();
+      if (q.length < 2) { close(); return; }
+      const starts = [], words = [], has = [];
+      for (const k of BAN_SKILLS) {
+        if (neverUse.includes(k.n)) continue;
+        if (k.key.startsWith(q)) starts.push(k);
+        else if (k.key.split(/\s+/).some(w => w.startsWith(q))) words.push(k);
+        else if (k.key.includes(q)) has.push(k);
+      }
+      hits = starts.concat(words, has).slice(0, 10); active = hits.length ? 0 : -1; paint();
+    };
+    const pick = name => { addNeverUse(name); input.value = ''; close(); input.focus(); };
+    input.addEventListener('input', search);
+    input.addEventListener('focus', () => { if (input.value.trim().length >= 2) search(); });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' && hits.length) { e.preventDefault(); active = (active + 1) % hits.length; paint(); }
+      else if (e.key === 'ArrowUp' && hits.length) { e.preventDefault(); active = (active - 1 + hits.length) % hits.length; paint(); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (hits[active]) pick(hits[active].n); }
+      else if (e.key === 'Escape') { close(); }
+    });
+    list.addEventListener('mousedown', e => e.preventDefault()); // keep focus in the box while picking
+    list.addEventListener('click', e => { const o = e.target.closest('[data-pick]'); if (o) pick(o.dataset.pick); });
+    document.addEventListener('click', e => { if (!e.target.closest('.ban-search')) close(); });
+    if (box) box.addEventListener('click', e => { const b = e.target.closest('[data-unban]'); if (b) removeNeverUse(b.dataset.unban); });
+    renderNeverUse();
+  })();
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('#skillTip button.tt-ban');
+    if (!b || b.disabled) return;
+    e.preventDefault();
+    const name = b.dataset.banName;
+    addNeverUse(name);
+    hideTip();
+    const st = $('#status');
+    if (st) { st.className = 'status'; st.textContent = name + ' is on your Never Use list. It stays on the bars shown until you Generate or Re-roll.'; }
+  });
   // ---------- elite Customize (v420.69-14, Aaron t220u) ----------
   function memberSlotLabel(i) { return 'Party member ' + (i + 1) + ' · ' + (i === 0 ? 'Player' : 'Hero'); }
   function closeEliteDlg() { const d = document.getElementById('eliteDlg'); if (d) d.remove(); }

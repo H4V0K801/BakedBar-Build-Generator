@@ -1123,6 +1123,16 @@
   // v420.69.42: pool() filtered all 1,320 skills on every call (3-4% of a Generate); the result only depends on these
   // member fields, so it is cached. Callers get a copy, so they may filter or sort it freely.
   const POOL_CACHE = new Map();
+  // 420.69.49 (AMG): the user's "Never use these skills" list. generateParty sets it from settings.neverUse; the screen
+  // sets it too so Customize lists follow it. Every pool (generation and Customize) leaves these skills out.
+  let USER_BANS = new Set(), USER_BANS_KEY = '';
+  function setUserBans(list) {
+    const arr = Array.isArray(list) ? list.filter(n => typeof n === 'string' && n) : [];
+    const key = arr.slice().sort().join('|');
+    if (key === USER_BANS_KEY) return;
+    USER_BANS = new Set(arr); USER_BANS_KEY = key;
+    POOL_CACHE.clear();
+  }
   function pool(m, manual) {
     const pk = (m && m.primary) + '|' + (m && m.secondary) + '|' + (manual ? 1 : 0) + '|' + (m && m.allowPveOnly ? 1 : 0) + '|' + (m && m.secMod || '') + '|' + (m && m.pets ? 1 : 0) + '|' + (m && m._heroAI && !m.leader ? 1 : 0) + '|' + (DB ? DB.all.length : 0);
     const hit = POOL_CACHE.get(pk); if (hit && hit.db === DB) return hit.list.slice();
@@ -1132,7 +1142,7 @@
   function poolRaw(m, manual) {
     const pp = [m.primary, m.secondary, 'Common'];
     const secPrimary = m.secondary !== 'None' ? PRIMARY[m.secondary] : null;
-    return DB.all.filter(s => pp.includes(s.p) && !BANNED.has(s.n) && (manual || !isGenExcluded(s)) && (pvePoolAllowed(m) || !s.v) && (s.realAttr !== secPrimary || m.secMod === secPrimary) && (!s.pet || m.pets)
+    return DB.all.filter(s => pp.includes(s.p) && !BANNED.has(s.n) && !USER_BANS.has(s.n) && (manual || !isGenExcluded(s)) && (pvePoolAllowed(m) || !s.v) && (s.realAttr !== secPrimary || m.secMod === secPrimary) && (!s.pet || m.pets)
       && (manual || !m || !m._heroAI || m.leader || !isHeroAIUnfriendly(s)));
   }
   // ---------- hard res ----------
@@ -1823,6 +1833,11 @@
     // same-seed on vs off can differ when AoE options exist.
     // NB-11 fix 10: lighter (was 4.5) so AoE stays a tie-breaker instead of displacing better bar fits.
     if (m._favorAoe && s.f && isAoeDamage(s)) v += 1.5;
+    // 420.69.49 (AMG): Hard Mode leans every bar toward keeping itself alive and its energy up.
+    if (m._hardMode && s.f) {
+      if (isSelfSurvival(s)) { const nS = bar.filter(isSelfSurvival).length; v += nS === 0 ? 2.5 : (nS === 1 ? 0.8 : 0); }
+      if (s.f.has('energy_self') && !bar.some(x => x && x.f && x.f.has('energy_self'))) v += 0.8;
+    }
     return v;
   }
   function softPick(cands, temp, R) {
@@ -2830,6 +2845,66 @@
   }
   // The end-of-Generate top-up: the finished bars keep their attributes and get the unspent points (code and gear
   // follow). A locked build, and every member but the re-rolled one on a single re-roll, stay exactly as they were.
+  // 420.69.49 (AMG): the best legal swap for bar slot idx of member i (an elite slot takes an elite), by bar score.
+  function bestSlotSwap(members, i, idx, allegiance, avoid) {
+    const m = members[i], old = m && m.bar && m.bar[idx];
+    if (!old) return null;
+    const rest = m.bar.filter((_, k) => k !== idx);
+    const P = pool(m).filter(c => !c.k || allegiance !== undefined);
+    const ts = teamState(members, i), size = members.length;
+    let best = null, bestV = -Infinity;
+    for (const c of P) {
+      if (!!c.e !== !!old.e || c.n === old.n || (avoid && avoid(c)) || rest.some(x => x && x.n === c.n)) continue;
+      if (!legalAdd(m, rest, c, allegiance)) continue;
+      const nb = m.bar.slice(); nb[idx] = c;
+      let v; try { v = evaluateBar(m, nb, ts, size).score; } catch (e) { continue; }
+      if (v > bestV) { bestV = v; best = c; }
+    }
+    return best;
+  }
+  function dropIdeaIfBroken(m, gone) {
+    const I = m && m.idea;
+    if (I && (I.elite === gone || (I.core || []).includes(gone))) { m.idea = null; m._idea = null; }
+  }
+  // Never-use safety net: a skill on the list that reached a bar some other way (not locked by the user) is swapped
+  // for the best legal skill in its slot.
+  function repairNeverUse(members, settings, allegiance, skip) {
+    if (!USER_BANS.size) return;
+    members.forEach((m, i) => {
+      if (!m || !m.bar || isBuildLocked(m) || (skip && skip(i))) return;
+      let changed = false;
+      m.bar.forEach((s, idx) => {
+        // only a lock the user set keeps it (an idea's own pins give way)
+        if (!s || !USER_BANS.has(s.n) || (m._locks || []).some(l => l === s || l.n === s.n || (l.skill && l.skill.n === s.n))) return;
+        const c = bestSlotSwap(members, i, idx, allegiance, x => USER_BANS.has(x.n));
+        if (c) { dropIdeaIfBroken(m, s.n); m.bar[idx] = c; changed = true; }
+      });
+      if (changed) { try { finalize(m, allegiance, settings); } catch (e) { /* keep */ } }
+    });
+  }
+  // No repeated elites (settings.noRepeatElites): members that can't change keep their elite first; any other member
+  // whose elite is already taken gets the best legal elite nobody else brings. A Force UA Unyielding Aura may repeat.
+  function repairRepeatedElites(members, settings, allegiance, skip) {
+    if (!settings || !settings.noRepeatElites) return;
+    const tn = effectiveTeamNeeds(settings.teamNeeds || {});
+    const uaOK = (tn.forceUA | 0) > 0;
+    const eliteOf = m => (m && m.bar || []).find(s => s && s.e);
+    const fixed = i => { const m = members[i], el = eliteOf(m); return !m || isBuildLocked(m) || (skip && skip(i)) || (el && isLocked(m, el)); };
+    const order = members.map((m, i) => i).sort((a, b) => ((fixed(b) ? 1 : 0) - (fixed(a) ? 1 : 0)) || (((members[b] && members[b].idea) ? 1 : 0) - ((members[a] && members[a].idea) ? 1 : 0)) || a - b);
+    const used = new Set();
+    for (const i of order) {
+      const m = members[i], el = eliteOf(m);
+      if (!el) continue;
+      if (!used.has(el.n) || (uaOK && el.n === 'Unyielding Aura') || fixed(i)) { used.add(el.n); continue; }
+      const idx = m.bar.indexOf(el);
+      const c = bestSlotSwap(members, i, idx, allegiance, x => used.has(x.n));
+      if (!c) { used.add(el.n); continue; }
+      dropIdeaIfBroken(m, el.n);
+      if (m.mustElite === el.n) m.mustElite = null;
+      m.bar[idx] = c; used.add(c.n);
+      try { finalize(m, allegiance, settings); } catch (e) { /* keep */ }
+    }
+  }
   function topUpAttrs(members, settings, allegiance, skip) {
     members.forEach((m, i) => {
       if (!m || !m.bar || !m.attrs || isBuildLocked(m) || (skip && skip(i))) return;
@@ -3548,6 +3623,17 @@
   // (Disrupting Throw), Deep Wound (Agonizing Chop), critical hits (Critical Chop, Disrupting Accuracy), demons of
   // Abaddon only (Lightbringer's Gaze), or a hammer plus your attack skills (Dwarven Battle Stance).
   const INTERRUPT_NEEDS_HELP = new Set(['Rust', 'Keystone Signet', 'Anthem of Disruption', 'Shivers of Dread', 'Spinal Shivers', "Teinai's Wind", 'Disrupting Throw', 'Agonizing Chop', 'Critical Chop', 'Disrupting Accuracy', "Lightbringer's Gaze", 'Dwarven Battle Stance']);
+  // 420.69.49 (AMG): a skill that keeps its own user alive: a self heal, a party heal, a heal or protection that can
+  // target yourself ("target ally", not "target other ally"), a block, a damage cut, or a skill that negates damage.
+  function isSelfSurvival(s) {
+    if (!s || !s.f) return false;
+    const f = k => skillFlagHas(s, k);
+    if (f('heal_self') || f('heal_party') || f('prevent_or_negate')) return true;
+    const other = /target other ally|other allies|other party members/i.test(s.d || '');
+    if ((f('block') || f('damage_reduction')) && (f('self_only') || f('party_wide') || !other)) return true;
+    if ((f('heal_ally') || f('protect_others')) && !other) return true;
+    return false;
+  }
   function isTrueInterrupt(s) { return !!(s && s.f && skillFlagHas(s, 'interrupt') && !INTERRUPT_NEEDS_HELP.has(s.n)); }
   function isPartySpeed(s) { return !!(s && skillFlagHas(s, 'speed_boost') && !skillFlagHas(s, 'self_only') && ALLY_SPEED_RE.test(s.d || '')); }
   // Damage protection: shields allies (prot spells, party blocks and damage cuts) or blinds / weakens foes.
@@ -4974,7 +5060,7 @@
       }
       x.identity = ident.identity;
       x.identityRole = ident.identityRole;
-      x.mustElite = ident.mustElite || null;
+      x.mustElite = (ident.mustElite && !USER_BANS.has(ident.mustElite)) ? ident.mustElite : null;
       // Forced 8-skill wiki bars: stamp the full bar as mustSkills. PvE-only
       // skills are stripped because these identities are only assigned to hero slots.
       const stripPve = names => (names || []).filter(n => {
@@ -4982,7 +5068,7 @@
         const sk = (typeof DB !== 'undefined' && DB && DB.all) ? DB.all.find(x => x.n === n) : null;
         return !sk || !sk.v;
       });
-      x.forcedBar = stripPve(ident.forcedBar && ident.forcedBar.length ? ident.forcedBar : ident.mustSkills);
+      x.forcedBar = stripPve(ident.forcedBar && ident.forcedBar.length ? ident.forcedBar : ident.mustSkills).filter(n => !USER_BANS.has(n));
       if (identSec !== ident.secondary && x.secondary === identSec) {
         // alternate secondary: keep only the skills this pair can use (the bar's own and Common ones)
         const pr = (typeof DB !== 'undefined' && DB && DB.all) ? (n => { const k = DB.all.find(q => q.n === n); return !k || k.p === x.primary || k.p === x.secondary || k.p === 'Common'; }) : (() => true);
@@ -5716,6 +5802,7 @@
     interrupts: { label: 'Interrupts', group: 'advanced', exact: false, unit: 'skills', hint: 'At least this many skills that interrupt a foe by themselves, across the party. One specialist can carry several. 0 means off.', pred: isTrueInterrupt, qualify: m => ((m && m.bar) || []).some(isTrueInterrupt) },
     snares: { label: 'Snares', group: 'advanced', exact: false, unit: 'skills', hint: 'At least this many snare skills (cripple, slow, root) across the party. 0 means off.', pred: s => !!(s && s.f && s.f.has('snare')), qualify: m => ((m && m.bar) || []).some(s => s && s.f && s.f.has('snare')) },
     speed: { label: 'Party Speed', group: 'advanced', exact: false, unit: 'skills', hint: 'At least this many skills that make allies move faster. Speed you only give yourself does not count. 0 means off.', pred: isPartySpeed, qualify: m => ((m && m.bar) || []).some(isPartySpeed) },
+    selfSufficient: { label: 'Self-Sufficient', group: 'advanced', exact: false, unit: 'members', hint: 'At least this many members who carry their own heal or defense (a self heal, block, damage cut, or a heal or protection they can cast on themselves). 0 means off.', pred: s => isSelfSurvival(s), qualify: m => ((m && m.bar) || []).some(isSelfSurvival) },
     energy: { label: 'Energy', group: 'advanced', exact: false, unit: 'members', hint: 'At least this many members who give energy to the party. 0 means off.', pred: s => isEnergySkill(s), qualify: m => ((m && m.bar) || []).some(isEnergySkill) },
     enchantmentRemoval: { label: 'Enchantment Removal', group: 'advanced', exact: false, unit: 'skills', hint: 'At least this many skills that strip enchantments from foes. 0 means off.', pred: s => !!(s && s.f && s.f.has('enchant_removal')), qualify: m => ((m && m.bar) || []).some(s => s && s.f && s.f.has('enchant_removal')) },
     damageProtection: { label: 'Damage Protection', group: 'advanced', exact: false, unit: 'skills', hint: 'At least this many skills that shield allies or blind and weaken foes (protection spells, party blocks, Blind, Weakness, anti-melee hexes). 0 means off.', pred: isDamageProtection, qualify: m => ((m && m.bar) || []).some(isDamageProtection) },
@@ -6232,7 +6319,7 @@
     const tn0 = settings && settings.teamNeeds;
     if (!tn0 || !members) return [];
     const tn = effectiveTeamNeeds(tn0);
-    const keys = ['hardRes', 'condRemoval', 'hexRemoval', 'interrupts', 'snares', 'speed', 'energy', 'enchantmentRemoval', 'damageProtection', 'healingSupport'];
+    const keys = ['hardRes', 'condRemoval', 'hexRemoval', 'interrupts', 'snares', 'speed', 'energy', 'enchantmentRemoval', 'damageProtection', 'healingSupport', 'selfSufficient'];
     const touched = new Set();
     keys.forEach(key => {
       const need = teamNeedValue(tn, key);
@@ -7237,6 +7324,12 @@
       if (m._heroAI && !m.leader && (m.bar || []).some(isHeroAIUnfriendly)) pen += 18;
       // NB-11 fix 10: Favor AoE is a light nudge (was 1.5 per AoE skill) so it stops costing bar quality.
       if (m._favorAoe) sum += 0.5 * (m.bar || []).filter(s => s && s.f && isAoeDamage(s)).length;
+      if (m._hardMode) { // 420.69.49: Hard Mode, every bar carries its own survival and some energy management
+        const nS = (m.bar || []).filter(isSelfSurvival).length;
+        if (!nS) pen += 10;
+        sum += 0.6 * Math.min(2, nS);
+        if ((m.bar || []).some(x => x && x.f && x.f.has('energy_self'))) sum += 0.4;
+      }
       pen += primaryFirstPenalty(m); // NB-11 fix 1
       pen += armorMeleePenalty(m);   // NB-11 fix 4
       pen += ideaShapePenalty(m);    // A6/A7
@@ -7312,7 +7405,9 @@
         const a = list[0], b = list[i];
         const locked = (b._frozen || isBuildLocked(b) || (b._locks || []).some(s => s && s.n === name));
         if (locked) continue;
-        if (name === 'Unyielding Aura' || (a.mustElite === name && b.mustElite === name)) continue;
+        if (name === 'Unyielding Aura') continue;
+        if (settings && settings.noRepeatElites) { pen += 60; continue; } // 420.69.49: the user asked for no repeats
+        if (a.mustElite === name && b.mustElite === name) continue;
         pen += 12;
       }
     });
@@ -7639,6 +7734,7 @@
       _suppressProtBias: (tn.protectors | 0) > 0 && want !== 'protector',
       _heroAI: !!(settings.teamNeeds && settings.teamNeeds.heroAI),
       _favorAoe: !!(settings.teamNeeds && settings.teamNeeds.favorAoe),
+      _hardMode: !!settings.hardMode,
       _softBackline: specX._softBackline || null, // NB-11 fix 2
       _secFree: !!specX._secUnlocked, // NB-11 fix 11: Random secondary the need top-up may swap
       _idea: specX._idea || null, _ideaFill: specX._ideaFill || null, // v420.69.42 build-idea library
@@ -8183,7 +8279,7 @@
     if (rerollOnly == null) spec = markSoftBackline(spec, settings, R, priRandom, secUnlocked); // NB-11 fix 2
     spec = applyIdeas(spec, settings, R, rerollOnly, prev, opts); // v420.69.42 build-idea library
     spec = fillNeedSeatCores(spec, R); // 12-11 variety: Minions / Spirits seats that drew no idea
-    const allegiance = (prev && prev.allegiance) ? prev.allegiance : (R() < 0.5 ? 'L' : 'K');
+    const allegiance = pickAllegiance(settings, prev, R);
     const poolAlt = [];
     let members = spec.map((x, i) => {
       if (x.buildLocked && prev && prev.members && prev.members[i] && (prev.members[i].bar || []).length === 8) {
@@ -8546,6 +8642,8 @@
       if (rerollOnly != null && heroOrder[i] !== rerollOnly) return;
       if (!isBuildLocked(m) || !m.name) m.name = hn.names[i];
     });
+    repairNeverUse(members, settings, allegiance, i => rerollOnly != null && heroOrder[i] !== rerollOnly); // 420.69.49
+    repairRepeatedElites(members, settings, allegiance, i => rerollOnly != null && heroOrder[i] !== rerollOnly); // 420.69.49
     topUpAttrs(members, settings, allegiance, i => rerollOnly != null && heroOrder[i] !== rerollOnly); // v420.69.47: spend unspent points
     members.forEach((m, i) => {
       if (rerollOnly != null && heroOrder[i] !== rerollOnly) return;
@@ -8592,9 +8690,22 @@
 
   // v420.69.47: the search runs with SPEND_ALL off, so it picks the same bars as before; the members are topped up at
   // the end (topUpAttrs).
+  // 420.69.49 (AMG): Kurzick or Luxon. settings.allegiance 'K' or 'L' picks the side for the allegiance skills;
+  // anything else keeps the party's side (a Re-roll) or draws one. The draw always happens so a forced side does
+  // not change the rest of the search.
+  function pickAllegiance(settings, prev, R) {
+    const coin = (prev && prev.allegiance) ? null : R();
+    const want = settings && settings.allegiance;
+    if (want === 'K' || want === 'L') return want;
+    return (prev && prev.allegiance) ? prev.allegiance : (coin < 0.5 ? 'L' : 'K');
+  }
   function generateParty(spec, settings, seed, prev, opts) {
     const was = SPEND_ALL; SPEND_ALL = false;
-    try { return generatePartyRun(spec, settings, seed, prev, opts); } finally { SPEND_ALL = was; }
+    setUserBans(settings && settings.neverUse);
+    try {
+      const r = generatePartyRun(spec, settings, seed, prev, opts);
+      return r;
+    } finally { SPEND_ALL = was; }
   }
   function generatePartyRun(spec, settings, seed, prev, opts) {
     if (!(settings && settings.classicGenerate)) {
@@ -8659,9 +8770,10 @@
         m._heroAI = !!settings.teamNeeds.heroAI;
         m._favorAoe = !!settings.teamNeeds.favorAoe;
       }
+      m._hardMode = !!settings.hardMode;
       ensureWeaponLine(m, R);
     });
-    const allegiance = prev && prev.allegiance ? prev.allegiance : (R() < 0.5 ? 'L' : 'K');
+    const allegiance = pickAllegiance(settings, prev, R);
     for (let i = 0; i < members.length; i++) {
       const m = members[i];
       if (isBuildLocked(m)) continue;
@@ -8815,6 +8927,8 @@
       if (rerollOnly != null && heroOrder[i] !== rerollOnly) return;
       if (!isBuildLocked(m) || !m.name) m.name = hn.names[i];
     });
+    repairNeverUse(members, settings, allegiance, i => rerollOnly != null && heroOrder[i] !== rerollOnly); // 420.69.49
+    repairRepeatedElites(members, settings, allegiance, i => rerollOnly != null && heroOrder[i] !== rerollOnly); // 420.69.49
     topUpAttrs(members, settings, allegiance, i => rerollOnly != null && heroOrder[i] !== rerollOnly); // v420.69.47: spend unspent points
     members.forEach((m, i) => {
       if (isBuildLocked(m)) return;
@@ -8841,6 +8955,7 @@
     if (key === 'condRemoval') return isTeamCondRemoval;
     if (key === 'hexRemoval') return isTeamHexRemoval;
     if (key === 'interrupts') return isTrueInterrupt;
+    if (key === 'selfSufficient') return isSelfSurvival;
     if (key === 'snares') return s => s && s.f && s.f.has('snare');
     if (key === 'speed') return isPartySpeed;
     if (key === 'damageProtection') return isDamageProtection;
@@ -9636,7 +9751,7 @@
       if (!list) return x;
       const fits = core => {
         const ks = core.map(byName);
-        if (ks.some(k => !k || (k.v && !x.allowPveOnly) || !(k.p === x.primary || k.p === x.secondary || k.p === 'Common'))) return false;
+        if (ks.some(k => !k || USER_BANS.has(k.n) || (k.v && !x.allowPveOnly) || !(k.p === x.primary || k.p === x.secondary || k.p === 'Common'))) return false;
         if (ks.filter(k => k.e).length > 1) return false;
         const el = ks.find(k => k.e);
         return !(el && usedElites.has(el.n));
@@ -9684,7 +9799,8 @@
         else if (want ? I.role !== want : !IDEA_FREE_ROLES.has(I.role)) continue;
         if (needSeat === 'minion' && !(I.line === 'Death Magic' || (!I.line && I.lines.includes('Death Magic')))) continue;
         if (kind && I.kind && I.kind !== kind) continue;
-        if ((prevM && prevM._idea === I.id) || usedElites.has(I.elite) || (I.grip && !gripOn) || (I.pet && !petsOn)) continue; // T2: pet skills only with Ranger pets on
+        if ((prevM && prevM._idea === I.id) || usedElites.has(I.elite) || (I.grip && !gripOn) || (I.pet && !petsOn)) continue;
+        if (USER_BANS.size && ((I.elite && USER_BANS.has(I.elite)) || (I.core || []).some(n => USER_BANS.has(n)))) continue; // 420.69.49: never-use list // T2: pet skills only with Ranger pets on
         if (secFixed && (x.secondary === 'None' ? !!I.X : !I.secs.includes(x.secondary))) continue;
         if (userLine && I.line !== userLine && !I.lines.includes(userLine)) continue;
         let w = 1 / (1 + 4 * timesShown(I));
@@ -9696,7 +9812,7 @@
       let sec = x.secondary;
       if (!secFixed) sec = I.X || (I.any && sec && sec !== RANDOM && sec !== 'None' && sec !== x.primary ? sec : pickW(I.secs.map((q, k) => [q, 1 / (1 + 0.5 * k)])));
       if (!sec || sec === x.primary) return x;
-      const extra = (I.extra[sec] || []).filter(e => (gripOn || !e.grip) && (petsOn || !e.pet)).map(e => e.n);
+      const extra = (I.extra[sec] || []).filter(e => (gripOn || !e.grip) && (petsOn || !e.pet) && !USER_BANS.has(e.n)).map(e => e.n);
       usedElites.add(I.elite);
       const y = Object.assign({}, x, { secondary: sec, mustSkills: I.core.concat(extra), forcedBar: [], mustElite: I.elite, _idea: I.id, _ideaFill: I.fill.slice(), _secUnlocked: false });
       if (needSeat === 'spirits' && ideaSpiritCount(I) < SPIRIT_MIN) { const add = extraSpiritFor(y, R); if (add) y.mustSkills = y.mustSkills.concat([add]); }
@@ -10494,7 +10610,7 @@
   function setLegacyScoring(v) { LEGACY_SCORING = !!v; return LEGACY_SCORING; }
 
   function setQualityGen(v) { QUALITY_GEN = !!v; return QUALITY_GEN; }
-  return { _internal: { buildBar: (...a) => buildBar(...a), addScore: (...a) => addScore(...a), teamState: (...a) => teamState(...a), enforcePet: (...a) => enforcePet(...a), enforceStances: (...a) => enforceStances(...a), chooseWeapon: (...a) => chooseWeapon(...a), isMinionMaking, reseatLocks, parseLockItems, cloneFrozen }, FOCUS, INSIGNIA, isSpiritSkill, skillRoles, countRoleSkills, isMinionMaster, isMinionMaking, isMinionUpkeep, slotIsPinned, assignCountNeeds, assignMonkBackline, slotCanBeMonkRole, detectHealerProtectorConflict, detectTeamNeedConflicts, applyReservedRoleTags, qualifiesNeed, qualifiesHealer, qualifiesProtector, TEAM_NEED_DEFS, attachNeedMetTags, isMinionMaster, chooseWeapon, needsPet, roleNeeds, prefOK, prefCount, PREF_MIN, SECMOD_EFFECT, PROFS, ABBR, PRIMARY, PRIMARY_EFFECT, ROLES, ROLE_LABEL, HEROES, HERO_LIMIT_DEFAULT, init, generateParty, generatePartyGA, hiddenSeed, validateBar, validateParty, pvCompositions: (...a) => pvCompositions(...a), pvValidComps: (...a) => pvValidComps(...a), PV, mapBarScore, mapBarScoreLinear, teamScoreMax, teamScoreParts, teamNeedsChip, scoreMember, coverageReward, ATTR_TABLE, GA, TEAM_NEED_PRESETS, CORE_PRESETS, MORE_PRESETS, scaledPresetNeeds, presetIdentities, applyPresetIdentities, forceExactTeamNeeds, alsoRolesOf, alsoRoleSkillOK, alsoRoleCount, isDedicatedControl, enforceExactRoleCounts, coerceLockPlan, evaluateBar, chainInfo, fit, analyzeTeam, effectiveRank, describe, titleRank, checkHeroLimits, rng, pool, isStanceSkill, wantsStance, stanceWhy, skillById, hydrateMember, hydrateParty, snapshotMember, teamPlan, isTrueInterrupt, validateLocks, isLocked, isBuildLocked, findNamedSkill, parseLockItems, reseatLocks, skillDamageTypes, skillDirectDamage, skillEfficiency, barDamageProfile, energyBudget, energyRating, barCombos, partyDamageMix, isDefenseOrUtility, attachQuality, setQualityGen,
+  return { _internal: { buildBar: (...a) => buildBar(...a), addScore: (...a) => addScore(...a), teamState: (...a) => teamState(...a), enforcePet: (...a) => enforcePet(...a), enforceStances: (...a) => enforceStances(...a), chooseWeapon: (...a) => chooseWeapon(...a), isMinionMaking, reseatLocks, parseLockItems, cloneFrozen }, FOCUS, INSIGNIA, isSpiritSkill, skillRoles, countRoleSkills, isMinionMaster, isMinionMaking, isMinionUpkeep, slotIsPinned, assignCountNeeds, assignMonkBackline, slotCanBeMonkRole, detectHealerProtectorConflict, detectTeamNeedConflicts, applyReservedRoleTags, qualifiesNeed, qualifiesHealer, qualifiesProtector, TEAM_NEED_DEFS, attachNeedMetTags, isMinionMaster, chooseWeapon, needsPet, roleNeeds, prefOK, prefCount, PREF_MIN, SECMOD_EFFECT, PROFS, ABBR, PRIMARY, PRIMARY_EFFECT, ROLES, ROLE_LABEL, HEROES, HERO_LIMIT_DEFAULT, init, generateParty, generatePartyGA, hiddenSeed, validateBar, validateParty, pvCompositions: (...a) => pvCompositions(...a), pvValidComps: (...a) => pvValidComps(...a), PV, mapBarScore, mapBarScoreLinear, teamScoreMax, teamScoreParts, teamNeedsChip, scoreMember, coverageReward, ATTR_TABLE, GA, TEAM_NEED_PRESETS, CORE_PRESETS, MORE_PRESETS, scaledPresetNeeds, presetIdentities, applyPresetIdentities, forceExactTeamNeeds, alsoRolesOf, alsoRoleSkillOK, alsoRoleCount, isDedicatedControl, enforceExactRoleCounts, coerceLockPlan, evaluateBar, chainInfo, fit, analyzeTeam, effectiveRank, describe, titleRank, checkHeroLimits, rng, pool, isStanceSkill, wantsStance, stanceWhy, skillById, hydrateMember, hydrateParty, snapshotMember, teamPlan, isTrueInterrupt, isSelfSurvival, setUserBans, validateLocks, isLocked, isBuildLocked, findNamedSkill, parseLockItems, reseatLocks, skillDamageTypes, skillDirectDamage, skillEfficiency, barDamageProfile, energyBudget, energyRating, barCombos, partyDamageMix, isDefenseOrUtility, attachQuality, setQualityGen,
     skillTypeOf, skillSubtypeOf, hasEffect, hasMech, pickArchetype, typeDiversityCap: diversityCap, skillTypeFromT, isRes, isHardRes, hardResReachable, ROLE_FLOOR, ROLE_TARGET, roleFloorOK, roleFloorShort, roleFitCount, barRole, isRealAllyHeal, isRealAllyProt, roleSkillOK, roleSkillCount, barUsedAttrs, drawMemberSetup, legalMainAttrs, SPIRIT_SPAM_MIN, isSpiritSpammer, cardRoleOf, HERO_PROF_ORDER, heroSortBucket, orderPartyHeroes, backlineSlots, HERO_ROLE_ORDER, heroRoleBucket, HERO_LINE_ORDER, heroLineBucket, ROLE_PICKER, isGenExcluded, resUaCombined, detectForceUAPlacement, normalizeSpecPairs, clampPartySpec, sanitizeSpecPrefs, isEnergySkill, isUnfundedProfessionSkill, attrCoveredByHandle, investedRank, qualifiesSpirits, effectiveTeamNeeds, presetIdentityQueue, enforceLocksFinal, analyzedRole, finalizeTeam, upkeepPips, basePips, netRegenPips, hasEnergyAnswer, upkeepIssue, displayRole, roleLabelOf, physKindOf, attackKind, normalizePhysRoles, reorderHeroes, applyHeroOrder, remapLabelsAfterOrder, isBanned, BANNED, resolveRandomProfessions, applyDefaultPhysKinds, hardResCount, hardResStatus, hardResTarget, MIN_HARD_RES, mergeTeamNeeds, teamNeedsCoverage, needContributors, teamNeedDefs, teamComboPairs, NEED_SKILL_MAX, isTeamCondRemoval, isTeamHexRemoval, isPartySpeed, isDamageProtection, playGuide, damageMixHave, MAX_PVE, memberLabel, memberShort, memberRole, skillLegalityErrors, attributeLegalityErrors, partyMemberErrors, partyWarnings, importTemplate, eliteOptions, replaceElite, skillOptions, replaceSkill, retuneLeftoverLine, mainAttrNotes,
     POOL_KEYS, POOL_LABEL, normSkillName, matchSkillName, suggestRole, poolShell, repairPoolBar, finishPoolMember, setPools, poolsLoaded, poolEntries, setIdeas, ideasLoaded, ideaSlot, barFeatures, FEATURE_KEYS, barStyle, setupPayoff, setupPayoffs, rulePenalties, usesGrip, tagSynergy, setSkillPrior, buildSkillPrior, evaluateBarLegacy, setLegacyScoring, SCORE_W, normPools, poolEntryFits, choosePoolBars, solveAttributes: (...a) => solveAttributes(...a) };
 });

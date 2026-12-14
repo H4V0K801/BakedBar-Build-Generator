@@ -1,3 +1,27 @@
+# BakedBar 420.69.49: Windows feedback, five new options, team plan
+
+versionCode 4206949 / versionName 420.69.49, for both the Android app and the Windows app (`BakedBar-Setup-420.69.49.exe`, `BakedBar-420.69.49-Portable.exe`). Everything in 420.69.48 below is included. Web code only: no native code, permissions or Play settings changed.
+
+| Change | Where |
+|---|---|
+| **Skill info boxes stay inside the window.** With Text Size above or below 100% the box was placed off the window (7 of 10 at 130%). It is now measured and kept inside the window at every size, below the skill, or above it when there is no room. | `www/app.js` (`placeTip`) |
+| **Customize works on every skill.** Every skill on a Build Card has its own **Customize** button (a ✎ pencil on phone and tablet), not only the elite. The info box's Customize button also works now: on the Team view the box used to switch to another skill while the mouse moved to its button. | `www/app.js` (`customBtnHTML`, tooltip), `www/styles.css` |
+| **Dragging build cards left and right works.** Dropping on a card now takes that card's place. Before, a drop on the near half of a side-by-side card put the card back where it was. | `www/app.js` (`bindCardDrag`) |
+| **🎲▶ re-rolls only that member.** It rolls new professions for the member and re-rolls just that build; the rest of the party stays. Before any Generate it still builds the whole party. | `www/app.js` |
+| **Reset sits next to Generate.** | `www/index.html`, `www/styles.css` |
+| **Team Needs: Members and Skills.** Every row that counts members is under **Members** (the core rows plus a Damage and support grid: Physical, Caster Damage, Conditions, **Hexes** (new), Spirits, Minions, Melee Physical, Ranged Physical, Energy, Healing Support, **Self-Sufficient** (new)). Rows that count skills are under **Skills** (Interrupts, Snares, Party Speed, Enchantment Removal, Damage Protection). Tap a name in the grid to see who covers it. **Team Combos** is no longer offered. | `www/app.js`, `www/index.html`, `www/engine.js` (`hexes`, `selfSufficient`) |
+| **Picking a team style keeps your slots on Random.** The style no longer writes its professions into the party slots; Generate still builds the style's team. | `www/app.js` (`applyPresetToSlots`) |
+| **Square team style buttons** that fill each row. | `www/styles.css` |
+| **Interrupt counts are exact.** The Interrupts need and the Team page count only skills that interrupt a foe by themselves. 12 skills that interrupt only after something else happens first no longer count: Rust, Keystone Signet, Anthem of Disruption, Shivers of Dread, Spinal Shivers, Teinai's Wind, Disrupting Throw, Agonizing Chop, Critical Chop, Disrupting Accuracy, Lightbringer's Gaze, Dwarven Battle Stance. Each skill counts once. Bar scoring is unchanged. The other counts (snares, speed, enchantment removal, damage protection, energy, hexes) were checked against every skill's text and needed no change. | `www/engine.js` (`isTrueInterrupt`) |
+| **How the team plays.** The Team page has a group summary under the skill bars: game plan, positions, what to put up before the pull, staying alive, energy, shutting foes down, team combos and what to watch for. Every line is read from the party's own bars. | `www/engine.js` (`teamPlan`), `www/app.js` |
+| **Never Use list.** A new Setup section: type a few letters, tap a skill, and Generate, Re-roll and Customize leave it out. A skill's info box has a **Never use** button too. Saved; Reset keeps it. | `www/app.js`, `www/engine.js` (`setUserBans`, `repairNeverUse`) |
+| **Hard Mode** (Options). Every bar carries its own heal or defense and leans toward energy management. | `www/engine.js` (`_hardMode`) |
+| **No repeated elites** (Options). No two members bring the same elite (a locked elite and Force UA's Unyielding Aura excepted). | `www/engine.js` (`repairRepeatedElites`) |
+| **Allegiance skills** (Options): Random, Kurzick or Luxon for the allegiance skills' template ids. | `www/engine.js` (`pickAllegiance`) |
+| **Hideable footer.** **Hide info** folds the footer into one **Show info** button; remembered. About still shows the disclaimer. | `www/index.html`, `www/about.js` |
+
+Tested on this code: with every new option off, the same seeds build the same bars, attributes and scores as before these changes (196 of 196 members). Options measured over 12 parties each: Never Use with the 30 most used skills banned leaves none on any bar; repeated elites 4 to 0; Hard Mode bars with no survival skill 11 to 1 of 78; Self-Sufficient met 24 of 24; allegiance matches the pick 16 of 16; no rule errors. Screen checks: info boxes inside the window at 70/100/130% (0 outside), Customize opens from every route (5 of 5 swaps on desktop and phone), 36 of 36 card drags move, 🎲▶ changes only that member (4 of 4), style picks leave 0 slots off Random and still meet their needs, the new options 14 of 14 on desktop and phone, footer 6 of 6, smoke test 45 of 45, tip popup 19 of 19.
+
 # BakedBar for Windows 420.69.48
 
 The same 420.69.48 app as a Windows program: `BakedBar-Setup-420.69.48.exe` (installer) and `BakedBar-420.69.48-Portable.exe` (runs without installing). The Android app is unchanged.

@@ -73,9 +73,31 @@
       <label class="chk"><input type="checkbox" id="pinHeroOrder"> Keep my hero order (do not sort heroes front to back after Generate)</label>
     </div>
     <div class="row settings">
+      <label class="chk"><input type="checkbox" id="hardMode"> Hard Mode: every bar carries its own heal or defense and some energy management</label>
+      <label class="chk"><input type="checkbox" id="noRepeatElites"> No repeated elites (no two members bring the same elite)</label>
+    </div>
+    <div class="row settings">
       <label class="inline" title="Classic keeps Survivor for physical and minion builds and Radiant for the rest">Insignias
         <select id="insignias"><option value="classic" selected>Classic (Survivor / Radiant)</option><option value="role">By role and profession</option></select></label>
+      <label class="inline" title="Which side's version of the Kurzick / Luxon allegiance skills the template codes use">Allegiance skills
+        <select id="allegiance"><option value="" selected>Random</option><option value="K">Kurzick</option><option value="L">Luxon</option></select></label>
     </div>
+      </div>
+    </section>
+    <section class="setup-sec" data-section="never-use">
+      <div class="setup-sec-head" tabindex="0">
+        <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+        <h3>Never Use</h3>
+        <button type="button" class="sec-fold" aria-expanded="true" title="Collapse this section" aria-label="Collapse this section">▾</button>
+      </div>
+      <div class="setup-sec-body">
+        <h3 class="ban-title">Never Use</h3>
+        <p class="ban-help">Skills you haven't unlocked or don't want. Generate, Re-roll and Customize leave them out. You can also press <b>Never use</b> in a skill's info box.</p>
+        <div class="ban-search">
+          <input type="search" id="banSearch" placeholder="Type a skill name" autocomplete="off" spellcheck="false" aria-label="Find a skill to never use" aria-controls="banSuggest" aria-autocomplete="list">
+          <div id="banSuggest" class="ban-suggest" role="listbox" hidden></div>
+        </div>
+        <div id="banList" class="ban-list" aria-live="polite"></div>
       </div>
     </section>
     <section class="setup-sec" data-section="team-needs">
@@ -152,16 +174,19 @@
   <section id="analysis" class="panel analysis"></section>
 </main>
 </div>
-<footer>
+<footer id="appFooter">
+  <button type="button" id="footerToggle" class="footer-toggle" aria-expanded="true" aria-controls="footerBody" title="Hide this information">Hide info ▴</button>
+  <div class="footer-body" id="footerBody">
   <div>Template codes store spent attribute ranks only. Rune and headgear bonuses and the weapon-handle +5 are shown on the card but are not in the code.</div>
   <div class="footer-links">
     <button type="button" id="aboutBtn">About</button>
     <button type="button" id="privacyBtn">Privacy Policy</button>
     <button type="button" id="supportBtn">Tip Jar &amp; Feedback</button>
-    <span class="version">v420.69.48</span>
+    <span class="version">v420.69.49</span>
   </div>
   <p class="unofficial">BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, sponsored, or approved by ArenaNet, LLC or NCSOFT Corporation.</p>
   <p class="legal-notice">© ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.</p>
+  </div>
 </footer>
 <div id="guide" class="guide" role="dialog" aria-modal="true" aria-labelledby="guideTitle" hidden>
   <div class="guide-panel">
@@ -217,6 +242,10 @@
           <dt>Ranger pets</dt><dd>On: pet skills are allowed, and a bar with pet skills always gets Charm Animal or Comfort Animal. Off: no pet skills. Beast Mastery nature rituals (Edge of Extinction, Energizing Wind, Predatory Season, Symbiosis, Lacerate) can still appear with pets off, because they are spirits, not pet skills.</dd>
           <dt>Keep my hero order</dt><dd>On: heroes stay in the order you set (including drag-to-reorder). Off: after Generate, heroes are sorted front to back and the status line says so. Re-rolls never restack the party.</dd>
           <dt>Insignias</dt><dd>Which armour insignias the build card suggests. <b>Classic</b>: Survivor for physical and minion builds, Radiant for the rest. <b>By role and profession</b>: an insignia chosen for the build's role.</dd>
+          <dt>Hard Mode</dt><dd>On: every bar leans tougher. Each build gets at least one skill that keeps itself alive (a self heal, a block, a damage cut, or a heal or protection it can cast on itself) and leans toward energy management. Off (default): bars are built as usual.</dd>
+          <dt>No repeated elites</dt><dd>On: no two party members bring the same elite. A member whose elite is already taken gets the best other elite it can use. A locked elite stays, and Force UA on Backline can still put Unyielding Aura on more than one Monk. Off (default): a team style may repeat an elite it is built around (like Discord in Discordway).</dd>
+          <dt>Allegiance skills</dt><dd>Which side's version of the Kurzick / Luxon allegiance skills (like "Save Yourselves!" or Triple Shot) the template codes use. <b>Random</b> (default) picks a side for each party. A Re-roll keeps the party's side unless you picked one here.</dd>
+          <dt>Never Use</dt><dd>A list of skills Generate, Re-roll and Customize leave out, for skills you haven't unlocked or don't like. Type a few letters of a skill's name and tap it to add it, or press <b>Never use</b> in a skill's info box. Tap ✕ on a skill to take it off the list. A skill you add stays on the bars already on screen until you Generate or Re-roll. Your list is saved, and Reset keeps it.</dd>
         </dl></section>
 
       <section id="g-mins"><h3>5. Team Needs</h3>
@@ -228,7 +257,7 @@
           <li><b>Condition Removal</b> and <b>Hex Removal</b>: at least this many members who can cleanse a teammate. Cleanses that only help yourself do not count.</li>
           <li><b>Resurrection</b>: the exact number of members with an in-combat resurrection skill. <b>Force UA on Backline</b>: this many backline Monk heroes carry Unyielding Aura (never the player).</li>
           <li>Team Needs has two sections. <b>Members</b> holds every row that counts party members. <b>Skills</b> holds every row that counts skills across the party.</li>
-          <li><b>Damage and support</b> (in Members): how many members bring <b>Physical</b> damage, <b>Caster Damage</b>, <b>Conditions</b>, <b>Hexes</b>, <b>Spirits</b> or <b>Minions</b> (minion masters are an exact count), how many are <b>Melee Physical</b> or <b>Ranged Physical</b>, how many give <b>Energy</b> to the party, and how many bring <b>Healing Support</b> (members of any profession with 2+ heals for allies). Tap a name to see who covers it.</li>
+          <li><b>Damage and support</b> (in Members): how many members bring <b>Physical</b> damage, <b>Caster Damage</b>, <b>Conditions</b>, <b>Hexes</b>, <b>Spirits</b> or <b>Minions</b> (minion masters are an exact count), how many are <b>Melee Physical</b> or <b>Ranged Physical</b>, how many give <b>Energy</b> to the party, how many bring <b>Healing Support</b> (members of any profession with 2+ heals for allies), and how many are <b>Self-Sufficient</b> (they carry their own heal or defense: a self heal, a block, a damage cut, or a heal or protection they can cast on themselves). Tap a name to see who covers it.</li>
           <li><b>Skills</b>: <b>Interrupts</b> (skills that interrupt a foe), <b>Snares</b>, <b>Party Speed</b> (speed for allies, not yourself), <b>Enchantment Removal</b> and <b>Damage Protection</b> (protection spells, party blocks, Blind, Weakness and anti-melee hexes). Each skill counts once, however many things it does.</li>
           <li><b>Hero-AI-Friendly</b>: on hero slots (not the player), the generator skips dagger attack-chain skills (Lead, Off-hand, Dual) and Flash enchantments, which hero AI plays poorly. Assassins can still appear and keep Assassin skills (shadow steps, hexes, signets); they just will not get those hero-unfriendly chains. Turning it on or off changes the search, so every bar can come out different, not only the Assassin. Locked skills are kept. It keeps your chosen style.</li>
           <li><b>Favor AoE</b>: a light nudge toward area-of-effect damage skills when they fit the role. It trades away a little bar quality for more AoE, so turn it off if you want the strongest single-target bars. Same-seed on vs off will differ, and every bar can change. It keeps your chosen style.</li>
@@ -243,7 +272,7 @@
       <section id="g-views"><h3>7. Team, Build cards and the analysis</h3>
         <p>The tabs above the results switch between <b>Team</b>, <b>Build Cards</b>, <b>Skills</b>, <b>Favorites</b> and <b>History</b>.</p>
         <ul>
-          <li><b>Team</b>: one row per party member with professions, role, the 8 skills and the template code, plus <b>Re-roll</b>, <b>Copy</b>, <b>Save</b> and <b>Lock</b>. Heroes (members 2–8) are ordered front to back: the frontline (Warrior, Dervish, Assassin and Paragon primaries, equal to each other, with heroes of the same primary kept together), then Ranged Physical, Caster Damage (minion masters with them), Control, Utility, Protection, and Healer last. Inside the other lines, heroes follow profession order. Hand-picked slots stay where you put them. Party member 1, the player, always stays first. Tap a row (not a button or a skill) to open that member's build card. The chips at the top count healers, protectors and other roles, and skills for condition removal, hex removal, interrupts and energy. The team header shows a team score, and <b>★ Favorite Team</b> and <b>Save All Builds</b>.</li>
+          <li><b>Team</b>: one row per party member with professions, role, the 8 skills and the template code, plus <b>Re-roll</b>, <b>Copy</b>, <b>Save</b> and <b>Lock</b>. Heroes (members 2–8) are ordered front to back: the frontline (Warrior, Dervish, Assassin and Paragon primaries, equal to each other, with heroes of the same primary kept together), then Ranged Physical, Caster Damage (minion masters with them), Control, Utility, Protection, and Healer last. Inside the other lines, heroes follow profession order. Hand-picked slots stay where you put them. Party member 1, the player, always stays first. Tap a row (not a button or a skill) to open that member's build card. The chips at the top count healers, protectors and other roles, and skills for condition removal, hex removal, interrupts and energy. The team header shows a team score, and <b>★ Favorite Team</b> and <b>Save All Builds</b>. Under the rows, <b>How the team plays</b> sums up the party as a group: the game plan, who holds the front and who stays back, what to put up before the pull, who heals, removes hexes and conditions and resurrects, who feeds energy, who interrupts or snares, the best combos between members, and what to watch for.</li>
           <li><b>Build Cards</b>: the full build for each party member: attribute points (base, bonus from runes and headpiece, total), the skill bar with named skill costs, a short play guide, headgear, runes, insignias, weapon, weapon handle, health and energy notes, what the build is for, and a build score. <b>Columns</b> (Auto, 1, 2, 3) sets how many cards sit side by side.</li>
           <li><b>Skills</b>: search and filter the skill list. Paste a template code and press <b>Import And Lock</b> to lock those skills onto a party member. Generate then refines that bar around the locked skills and rolls the rest of the party around them.</li>
           <li><b>Analysis</b> (below the results): party minimums, which members cover each role, team needs, gaps (things nobody brings) and synergies or conflicts between members. Tap a synergy to read why.</li>
@@ -260,8 +289,8 @@
         <p><b>Computer</b>: point at a skill to see its info box. Click once to keep it open, double-click (or right-click) to lock the skill. Keyboard: Enter, Space or L locks the focused skill.</p></section>
 
       <section id="g-elite"><h3>9. Changing a skill (Customize)</h3>
-        <p>Every bar has one elite skill (gold border). Its info box has a <b>Customize Elite</b> button. A regular (non-elite) skill's info box has a <b>Customize</b> button that works the same way for that slot.</p>
-        <ol><li>Open the skill's info box (tap it, or click it on a computer; on a phone, a long-press also opens it) and press <b>Customize Elite</b> or <b>Customize</b>.</li>
+        <p>Every bar has one elite skill (gold border). On <b>Build Cards</b>, every skill has its own button under it: <b>Customize Elite</b> for the elite and <b>Customize</b> for a regular skill (on a phone it is a ✎ pencil). The same buttons are also in each skill's info box.</p>
+        <ol><li>Press the skill's <b>Customize</b> button on its Build Card, or open the skill's info box (tap it, or click it on a computer; on a phone, a long-press also opens it) and press <b>Customize Elite</b> or <b>Customize</b>.</li>
           <li>A list opens with every valid skill this party member can use in that slot, from the primary and the secondary profession, under a heading for each attribute (plus "No attribute"). For a regular skill, the list is non-elite only and omits skills already on the bar. The current skill is marked <b>current</b>. The list scrolls.</li>
           <li>Pick one. It takes the old skill's place; the other 7 skills stay. Attribute points are worked out again, the template code, role, play guide and scores are updated, and the new skill is <b>locked</b>, so Re-roll keeps it.</li></ol>
         <p>The list follows the usual rules: PvE-only skills only for party member 1, or for a hero whose <b>Allow PvE skills</b> box is on, and pet skills only with Ranger pets on. If the box's Main attribute is set and you choose a skill from a different attribute, it is marked "not &lt;attribute&gt;" in the list; you can still pick it. The skill is locked and stays, and its attribute gets ranks so it works. Close the list with ✕, by tapping outside it, or with Escape. A locked build must be unlocked before a skill can be changed.</p></section>
@@ -301,7 +330,7 @@
         <p>Favorites, History and your last party are kept only on this device.</p></section>
 
       <section id="g-footer"><h3>14. Privacy, Support and version</h3>
-        <p>At the bottom of the page: <b>About</b> shows the app version, credits and legal notices, <b>Privacy Policy</b> opens the privacy page (the app collects nothing and needs no account), <b>Tip Jar &amp; Feedback</b> lets you leave an optional tip through Google Play, or send feedback (bugs, feature requests, and suggestions) by email, and the version number shows which release you have. In the Android app the same tips also pop up when the app starts. Tick <b>Don't ask again.</b> and close the popup to stop it for good; the Tip Jar &amp; Feedback button still works.</p></section>
+        <p>At the bottom of the page (press <b>Hide info</b> to fold it into one small <b>Show info</b> button; the app remembers your choice): <b>About</b> shows the app version, credits and legal notices, <b>Privacy Policy</b> opens the privacy page (the app collects nothing and needs no account), <b>Tip Jar &amp; Feedback</b> lets you leave an optional tip through Google Play, or send feedback (bugs, feature requests, and suggestions) by email, and the version number shows which release you have. In the Android app the same tips also pop up when the app starts. Tick <b>Don't ask again.</b> and close the popup to stop it for good; the Tip Jar &amp; Feedback button still works.</p></section>
 
       <section id="g-words"><h3>15. Words and short forms</h3>
         <dl>
@@ -318,7 +347,7 @@
   <div class="guide-panel about-panel">
     <div class="guide-head"><h2 id="aboutTitle">About BakedBar</h2><button type="button" class="guide-close" aria-label="Close About">✕ Close</button></div>
     <div class="guide-body">
-      <p class="guide-lead"><b>BakedBar: Build Generator</b><br>Version 420.69.48</p>
+      <p class="guide-lead"><b>BakedBar: Build Generator</b><br>Version 420.69.49</p>
       <p>BakedBar generates complete party builds (one skill bar per player and hero, with attribute points, gear and a template code you can load in the game). It works fully offline, needs no account, and keeps everything on this device.</p>
       <section id="about-unofficial"><h3>Unofficial fan project</h3>
         <p class="unofficial">BakedBar is an unofficial, fan-made tool. It is not affiliated with, endorsed, sponsored, or approved by ArenaNet, LLC or NCSOFT Corporation.</p></section>

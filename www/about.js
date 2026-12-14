@@ -30,6 +30,26 @@
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAbout(); });
 
+  // 420.69.49 (AMG): the footer (code note, About / Privacy / Tip Jar, version, disclaimer) can be hidden. Hidden, it
+  // is one small "Show info" button, so About and the tips stay one tap away. The choice is remembered.
+  var FOOTER_KEY = 'bakedbarFooterHidden';
+  function setFooter(hidden, save) {
+    var body = $('footerBody'), btn = $('footerToggle'), f = $('appFooter');
+    if (!body || !btn) return;
+    body.hidden = !!hidden;
+    if (f) f.classList.toggle('collapsed', !!hidden);
+    btn.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+    btn.textContent = hidden ? 'Show info (About, Privacy, Tips) ▾' : 'Hide info ▴';
+    btn.title = hidden ? 'Show About, Privacy Policy, Tip Jar & Feedback and the version' : 'Hide this information';
+    if (save) { try { localStorage.setItem(FOOTER_KEY, hidden ? '1' : '0'); } catch (e) { /* storage off */ } }
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    var hidden = false;
+    try { hidden = localStorage.getItem(FOOTER_KEY) === '1'; } catch (e) { /* storage off */ }
+    setFooter(hidden, false);
+    if ($('footerToggle')) $('footerToggle').addEventListener('click', function () { setFooter(!$('footerBody').hidden, true); });
+  });
+
   // Android back button / predictive back: close an open dialog first, then go back a page, then leave the app.
   function anyDialogOpen() {
     var vis = function (el) { return el && !el.hidden; };

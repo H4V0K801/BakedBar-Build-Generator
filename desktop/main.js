@@ -1,4 +1,4 @@
-/* BakedBar for Windows (420.69.48): the same app as Android and the web, in an Electron window.
+/* BakedBar for Windows (420.69.49): the same app as Android and the web, in an Electron window.
    The www/ folder is served from app://bakedbar/ (a private, secure origin), so the page's Content-Security-Policy,
    the Web Worker search, localStorage (Favorites, History, settings) and the clipboard work as they do in a browser.
    Nothing here talks to the network: links to web pages and email open in the default browser and mail app. */
