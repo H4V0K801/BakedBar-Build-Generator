@@ -18,6 +18,9 @@ const FEEDBACK = 'mailto:alphametagamma420@gmail.com?subject=' + encodeURICompon
 // No explicit AppUserModelID: Windows then groups the window with the Start Menu and desktop shortcuts by the exe.
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 
+// No background downloads: Chromium's component updater stays off (BakedBar makes no network calls).
+app.commandLine.appendSwitch('disable-component-update');
+
 // One window: opening BakedBar again brings the open one to the front.
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
@@ -115,8 +118,10 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(file).toString());
   });
 
-  // No spell checker: it would download dictionaries from Google, and BakedBar makes no network calls.
+  // No spell checker: it would download dictionaries from Google, and BakedBar makes no network calls. The download
+  // address points nowhere as well, in case a dictionary is asked for before the switch-off takes hold.
   session.defaultSession.setSpellCheckerEnabled(false);
+  try { session.defaultSession.setSpellCheckerDictionaryDownloadURL('http://127.0.0.1:9/'); } catch (e) { /* not on this platform */ }
   // The page asks for nothing (no camera, location, notifications...); say no to everything but the clipboard.
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'clipboard-sanitized-write' || perm === 'clipboard-read'));
 
