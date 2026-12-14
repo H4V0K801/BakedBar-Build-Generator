@@ -1088,3 +1088,36 @@ footer .footer-toggle{float:right;margin:0 0 6px 10px;font-size:12px;padding:4px
 footer.collapsed{padding-top:6px;padding-bottom:8px}
 footer.collapsed .footer-toggle{float:none;margin:0}
 footer .footer-body[hidden]{display:none}
+
+/* 420.69.50: a mouse can move onto the skill info box (its buttons stay reachable; the wheel scrolls the page under it) */
+.skill-tip{overscroll-behavior:contain}
+.skill-tip.tip-mouse.tip-armed{pointer-events:auto}
+/* the wide layout scrolls inside its panes; never let the window itself scroll a pixel (that closed the box) */
+html:has(> body.wide-ui){overflow:hidden}
+.skill-tip .tt-err{color:#f4c3b8;font-size:13px;line-height:1.4;max-width:300px}
+.skill-tip .tt-err b{color:#ffb4a4}
+@keyframes lockNo{0%,100%{transform:translateX(0)}20%{transform:translateX(-3px)}40%{transform:translateX(3px)}60%{transform:translateX(-2px)}80%{transform:translateX(2px)}}
+.sk.lock-no .sk-icon{animation:lockNo .4s ease}
+@media (prefers-reduced-motion: reduce){.sk.lock-no .sk-icon{animation:none;outline:2px solid #c0573f}}
+/* the info box also opens over the larger card view (z-index 1100), under the Customize list (1200) */
+.skill-tip{z-index:1150}
+/* 420.69.50: a card's skill bar never grows wider than its card. With 1fr columns a long skill name or the
+   Customize label could push the bar past the card's edge in 2 or 3 columns, under the next card, where those
+   skills could not be clicked. Narrow skill cells show the ✎ pencil instead of the word Customize. */
+.bar{grid-template-columns:repeat(8,minmax(0,1fr))}
+.bar > .sk{min-width:0}
+.sk .sk-name{max-width:100%;overflow-wrap:break-word}
+button.sk-custom{max-width:100%;overflow:hidden;white-space:nowrap}
+@supports (container-type: inline-size){
+  /* a narrow card (2 or 3 columns, large Text Size) lays its 8 skills out 4 to a row; a very narrow one shows
+     icons only, like the tablet layout (the info box still has every detail) */
+  body:not(.mobile):not(.tablet) .cards .card{container-type:inline-size;container-name:bcard}
+  @container bcard (max-width: 640px){ .bar{grid-template-columns:repeat(4,minmax(0,1fr))} }
+  @container bcard (max-width: 300px){ .bar .sk .sk-name,.bar .sk .sk-cost,.bar .sk .tag{display:none} }
+  .bar > .sk{container-type:inline-size}
+  @container (max-width: 64px){
+    button.sk-custom{width:100%;padding:2px 0}
+    button.sk-custom .cb-long{display:none}
+    button.sk-custom .cb-short{display:inline}
+  }
+}

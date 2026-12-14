@@ -1,6 +1,6 @@
-; BakedBar for Windows: the installer (420.69.49).
+; BakedBar for Windows: the installer (420.69.50).
 ; Compiled with makensis (NSIS 3) from the desktop/ folder after `electron-builder --win dir` has made dist\win-unpacked:
-;   makensis -DVERSION=420.69.49 installer.nsi
+;   makensis -DVERSION=420.69.50 installer.nsi
 ; A per-user install (no administrator prompt) to %LOCALAPPDATA%\Programs\BakedBar, with Start Menu and optional desktop
 ; shortcuts and an entry in Settings > Apps. Favorites, History and settings live in %APPDATA%\BakedBar and are kept
 ; on update; uninstalling asks before deleting them.
@@ -10,7 +10,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !ifndef VERSION
-  !define VERSION "420.69.49"
+  !define VERSION "420.69.50"
 !endif
 !define APPNAME "BakedBar"
 !define APPEXE "BakedBar.exe"

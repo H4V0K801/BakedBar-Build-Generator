@@ -1,6 +1,6 @@
-# Build BakedBar 420.69.49 (signed AAB)
+# Build BakedBar 420.69.50 (signed AAB)
 
-Hand this file, `BakedBar-420.69.49-project.zip` and `BakedBar-upload-key.zip` to the build environment.
+Hand this file, `BakedBar-420.69.50-project.zip` and `BakedBar-upload-key.zip` to the build environment.
 
 ## Needs
 - Node 20+ and npm
@@ -16,25 +16,32 @@ Hand this file, `BakedBar-420.69.49-project.zip` and `BakedBar-upload-key.zip` t
    ```
    BAKEDBAR_KEYS_DIR=../keys BUNDLETOOL_JAR=/path/to/bundletool-all-1.18.3.jar bash scripts/build-release.sh
    ```
-   The original GWBGE source isn't needed. The script says "GWBGE source not found; using the www/ folder in this project" and keeps going. `patch-www.js` then prints "www already patched for 420.69.41; nothing to do." and `patch-generator.js` prints "www already has the 420.69.42 generator; nothing to do." All three are expected: the `www/` in this zip is already fully patched. (The patch scripts name 420.69.42 because that is when they were written. The app itself says 420.69.49.)
-5. Output in `release/`: `BakedBar-420.69.49.aab` (upload this to Play), the `mapping.txt` file and a universal APK.
+   The original GWBGE source isn't needed. The script says "GWBGE source not found; using the www/ folder in this project" and keeps going. `patch-www.js` then prints "www already patched for 420.69.41; nothing to do." and `patch-generator.js` prints "www already has the 420.69.42 generator; nothing to do." All three are expected: the `www/` in this zip is already fully patched. (The patch scripts name 420.69.42 because that is when they were written. The app itself says 420.69.50.)
+5. Output in `release/`: `BakedBar-420.69.50.aab` (upload this to Play), the `mapping.txt` file and a universal APK.
 
 If you have no bundletool, run only up to the AAB: after step 3, `node scripts/patch-www.js && node scripts/patch-generator.js && npx cap sync android`, then remove the Cordova `<access>` the same way build-release.sh does, then `cd android && ./gradlew bundleRelease` with the four `BAKEDBAR_*` signing variables set from KEYSTORE_INFO.txt.
 
 ## Checks before upload
-- versionCode 4206949, versionName 420.69.49 (must be higher than any build already uploaded to Play)
+- versionCode 4206950, versionName 420.69.50 (must be higher than any build already uploaded to Play)
 - Merged manifest has exactly three permissions, all added by the Play Billing Library: `com.android.vending.BILLING`, `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` (plus AndroidX's signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`). Anything else is a mistake.
 - `capacitor.plugins.json` doesn't need to list TipJar. It's a local plugin registered in `MainActivity`.
 
-## What's new in 420.69.49 (web code only, no new native code or permissions)
-- Skill info boxes stay on screen, a Customize button under every skill, card drag fixed, 🎲▶ re-rolls one member, Team Needs split into Members and Skills (Hexes and Self-Sufficient added, Team Combos removed), styles keep slots on Random, exact interrupt counts, a "How the team plays" summary, a Never Use list, Hard Mode, No repeated elites, Kurzick/Luxon choice and a hideable footer. Details in `CHANGES.md`.
+## What's new in 420.69.50 (web code only, no new native code or permissions)
+- Skill locking works everywhere: double-click and right-click lock on the Team page, Build Cards and the larger card view (Build Cards ignored double-clicks before). Energy skills such as Energy Surge, Power Drain and Blood is Power, and Kurzick/Luxon skills, can be locked again (they were refused). A refused lock says why next to the skill.
+- The skill info box stays open while the mouse moves onto it, so its Customize and Never use buttons can be clicked; the mouse wheel scrolls the page with the box still open. Phones and tablets keep the tap behavior they had.
+- The hint says "Double-click or right-click" on a computer and "Double-tap" on a phone.
+- Build Cards in 2 or 3 columns no longer slide a card's last skills under the next card (narrow cards show their skills 4 to a row).
+- A Customize pick keeps its padlock when leftover skills are replaced.
 - To confirm you have the newest zip, run these from `bakedbar/`. Each should print `1`:
   ```
-  grep -c "versionCode 4206949" android/app/build.gradle
-  grep -c "function teamPlan" www/engine.js
-  grep -c "bakedbarFooterHidden" www/about.js
+  grep -c "versionCode 4206950" android/app/build.gradle
+  grep -c "function wireTipBox" www/app.js
+  grep -c "function lockRefused" www/app.js
   ```
-- Tested on this exact code (screen checks on a desktop window and a phone-size screen, generator checks, smoke test 45 of 45, tip popup 19 of 19). It has not been compiled into an AAB here, because the Android SDK isn't available where it was prepared.
+- Tested on this exact code with a click-through of every page and button (mouse on a desktop window, touch on a phone and a tablet), generator checks and the smoke test. It has not been compiled into an AAB here, because the Android SDK isn't available where it was prepared.
+
+## Also in this build from 420.69.49 (web code only)
+- Skill info boxes stay on screen, a Customize button under every skill, card drag fixed, 🎲▶ re-rolls one member, Team Needs split into Members and Skills (Hexes and Self-Sufficient added, Team Combos removed), styles keep slots on Random, exact interrupt counts, a "How the team plays" summary, a Never Use list, Hard Mode, No repeated elites, Kurzick/Luxon choice and a hideable footer. Details in `CHANGES.md`.
 
 ## Also in this build from 420.69.48 (web code only)
 - A tip popup opens at app start (Android app only) with a "Don't ask again." box.

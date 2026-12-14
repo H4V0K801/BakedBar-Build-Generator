@@ -28,6 +28,12 @@
   const UNLOCK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10.5V8a5 5 0 0 1 9.7-1.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="5" y="10.5" width="14" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="15.2" r="1.25" fill="currentColor"/><path d="M12 16.3v2.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   const DBL_MS = 350, DBL_PX = 24;
   let justLocked = 0, lastTap = null, tipDelay = null, lastTouchAt = 0, lastToggleAt = 0, lastToggleKey = '';
+  // 420.69.50: the skill the info box belongs to, whether the mouse is on the box, and the short delay before a
+  // hover box closes (so the mouse can travel from the skill onto the box's Customize / Never use buttons).
+  // A hover box can only be entered once it has been up for TIP_ARM_MS (or was clicked open): moving quickly from
+  // one skill to the next row passes through the box to the skill under it, as before.
+  let tipAnchor = null, tipHovered = false, tipHideTimer = null, tipArmTimer = null, tipSwitchTimer = null;
+  const TIP_ARM_MS = 300, TIP_SWITCH_MS = 160;
 
   function haptic() {
     try {
@@ -54,9 +60,12 @@
     const label = isElite ? 'Customize Elite' : 'Customize';
     return `<button type="button" class="sk-custom" data-custom="${i}" data-slot="${slot}" data-kind="${isElite ? 'elite' : 'skill'}"${frozen ? ' disabled title="Unlock the build to change this skill"' : ` title="${isElite ? 'Pick a different elite' : 'Pick a different skill for this slot'}"`} aria-label="${label}"><span class="cb-long">${label}</span><span class="cb-short" aria-hidden="true">✎</span></button>`;
   }
+  // 420.69.50: say "double-click or right-click" to mouse users (Windows app, desktop browsers), "double-tap" on touch.
+  const mouseUser = () => !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+  const lockGesture = () => mouseUser() ? 'Double-click or right-click' : 'Double-tap';
   function skHTML(m, s, i, slot, withName) {
     const locked = skillLocked(i, slot, s.n) || !!(slots[i] && slots[i].buildLocked);
-    const label = s.n + (locked ? ', locked. Double-tap to unlock.' : '. Double-tap to lock.');
+    const label = s.n + (locked ? ', locked. ' + lockGesture() + ' to unlock.' : '. ' + lockGesture() + ' to lock.');
     const cost = withName ? [s.en != null && s.en !== '' && s.en ? s.en + ' en' : '', s.ad ? s.ad + ' ad' : '', s.sa ? s.sa + '% hp' : '', s.ac != null ? (s.ac === 0.25 ? '¼s' : s.ac === 0.5 ? '½s' : s.ac === 0.75 ? '¾s' : s.ac === 1.5 ? '1½s' : s.ac + 's') + ' cast' : '', s.rc != null ? s.rc + 's rc' : ''].filter(Boolean).join(' · ') : '';
     const handleAttr = (m.equip && m.equip.secMod && m.equip.secMod.attr) || m.secMod || null;
     const handleCovered = !!(s.realAttr && handleAttr && s.realAttr === handleAttr);
@@ -117,10 +126,11 @@
         preferredMainAttr: slots[i].preferred || null,
         allowPveOnly: !!slots[i].allowPveOnly,
         focus: 'medium',
-      }, { lockedNames: probe }));
+      }, { lockedNames: probe }), result.allegiance || 'L');
       if (v.errors.length) {
         const st = $('#status');
         if (st) { st.className = 'status err'; st.textContent = v.errors[0]; }
+        lockRefused(i, slot, v.errors[0]);
         return;
       }
       next = probe;
@@ -133,6 +143,21 @@
     persistSession();
     renderSlots();
     render();
+  }
+  // 420.69.50: a refused lock says why right at the skill (the status line is easy to miss on a wide screen).
+  function lockRefused(i, slot, msg) {
+    const sk = [...document.querySelectorAll(`.sk[data-member="${i}"][data-slot="${slot}"]`)].find(x => x.offsetParent !== null);
+    const tip = document.getElementById('skillTip');
+    if (!sk || !tip) return;
+    hideTip();
+    tip.classList.remove('tip-mouse');
+    tip.innerHTML = '<div class="tt-err"><b>Can\'t lock this skill.</b> ' + esc(msg) + '</div>';
+    tip.style.display = 'block';
+    tipAnchor = sk;
+    placeTip(tip, sk.getBoundingClientRect());
+    sk.classList.remove('lock-no'); void sk.offsetWidth; sk.classList.add('lock-no');
+    clearTimeout(lockRefused._t);
+    lockRefused._t = setTimeout(() => { if (!pinned && tip.querySelector('.tt-err')) { tip.style.display = 'none'; tipAnchor = null; } sk.classList.remove('lock-no'); }, 3500);
   }
   function toggleBuildLock(i) {
     if (!result || !result.members[i] || !slots[i]) return;
@@ -1573,7 +1598,12 @@
       if (drag) drag.remove();
       body.appendChild(clone);
       const origSk = src.querySelectorAll('.sk');
-      clone.querySelectorAll('.sk').forEach((sk, si) => { if (origSk[si] && origSk[si]._tipHTML) sk._tipHTML = origSk[si]._tipHTML; });
+      // 420.69.50: the larger view's skills get the same info box (hover, click to keep open) as the card's.
+      clone.querySelectorAll('.sk').forEach((sk, si) => {
+        const o = origSk[si]; if (!o) return;
+        if (o._tipHTML) sk._tipHTML = o._tipHTML;
+        sk.onmouseenter = o.onmouseenter; sk.onmouseleave = o.onmouseleave;
+      });
     } else {
       body.innerHTML = card(result.members[i], i);
     }
@@ -1629,12 +1659,16 @@
       if (opts.shouldIgnore && opts.shouldIgnore(ev)) return;
       if (!document.body.classList.contains('wide-ui')) return;
       const touch = ev.pointerType === 'touch' || ev.pointerType === 'pen';
-      st = { x: ev.clientX, y: ev.clientY, live: !touch && !opts.longPressOnly, cap: false, ev: ev };
+      // mouseSlop (Build Cards): a mouse drag starts only after the mouse moves a few pixels. Grabbing the
+      // pointer on press sent every click and double-click on the card's skills to the card itself, so a
+      // double-click could not lock a skill and a click could not keep its info box open (420.69.50).
+      const slop = !!opts.mouseSlop && !touch;
+      st = { x: ev.clientX, y: ev.clientY, live: !touch && !opts.longPressOnly && !slop, cap: false, ev: ev, slop };
       if (st.live) {
         try { el.setPointerCapture(ev.pointerId); st.cap = true; } catch (e) {}
         document.body.classList.add('is-ui-dragging');
         if (opts.onStart) opts.onStart(ev, st);
-      } else {
+      } else if (!slop) {
         timer = setTimeout(() => {
           if (!st) return;
           st.live = true;
@@ -1647,12 +1681,14 @@
     });
     el.addEventListener('pointermove', ev => {
       if (!st) return;
+      if (st.slop && !st.live && !(ev.buttons & 1)) { st = null; return; } // the button came up somewhere else
       const dx = ev.clientX - st.x, dy = ev.clientY - st.y;
       if (!st.live && (dx * dx + dy * dy) > 36) {
         clear();
         st.live = true;
         try { el.setPointerCapture(ev.pointerId); st.cap = true; } catch (e) {}
         document.body.classList.add('is-ui-dragging');
+        if (st.slop) { try { const sel = window.getSelection && window.getSelection(); if (sel) sel.removeAllRanges(); } catch (e) {} }
         if (opts.onStart) opts.onStart(ev, st);
       }
       if (st.live && opts.onMove) opts.onMove(ev, st);
@@ -1850,6 +1886,7 @@
       const handle = cardEl.querySelector('.card-drag') || (i > 0 ? cardEl : null);
       if (i === 0 || !handle) return;
       bindPointerDrag(handle, {
+        mouseSlop: handle === cardEl,
         shouldIgnore: ev => ev.target.closest('button:not(.card-drag), a, input, select, code'),
         onStart: (ev, st) => {
           st.from = i;
@@ -1925,7 +1962,7 @@
     const label = isElite ? 'Customize Elite' : 'Customize';
     const lockHint = isElite ? 'Unlock the build to change its elite.' : 'Unlock the build to change this skill.';
     const banBtn = name ? (neverUse.includes(name) ? '<button type="button" class="tt-ban on" disabled>On Never Use</button>' : `<button type="button" class="tt-ban" data-ban-name="${esc(name)}" title="Add ${esc(name)} to your Never Use list">Never use</button>`) : '';
-    return `<div class="tt-acts"><button type="button" class="tt-custom" data-custom="${i}" data-slot="${slot}" data-kind="${isElite ? 'elite' : 'skill'}"${frozen ? ' disabled' : ''}>${label}</button>${banBtn}${frozen ? '<small class="tt-hint-lock">' + lockHint + '</small>' : '<small class="tt-hint">Click the skill to keep this box open.</small>'}</div>`;
+    return `<div class="tt-acts"><button type="button" class="tt-custom" data-custom="${i}" data-slot="${slot}" data-kind="${isElite ? 'elite' : 'skill'}"${frozen ? ' disabled' : ''}>${label}</button>${banBtn}${frozen ? '<small class="tt-hint-lock">' + lockHint + '</small>' : '<small class="tt-hint">Click the skill to keep this box open while you look elsewhere.</small>'}</div>`;
   }
   // Individual build score (the engine's per-bar score for this party member, with the party around it). Same one-decimal
   // format as the team score in the status line; hidden when an old record has no usable number.
@@ -2008,7 +2045,7 @@
       </div>`;
     }).join('');
     return `<div class="team-head"><h3>Team <small>${ms.length} member${ms.length > 1 ? 's' : ''} · team score <span id="teamScoreVal" title="${esc('Average build score of the party members (1–10). Needs met counts the Team Needs you set. Team basics the party lacks (a heal, energy support, removal, damage, control) are listed under Analysis, Gaps.' + ((teamParts() || {}).needsMissing && (teamParts() || {}).needsMissing.length ? ' Missing: ' + teamParts().needsMissing.join(', ') + '.' : ''))}">${esc(teamText())}</span></small></h3><div class="team-acts"><button class="star-team${S && S.isTeamStarred(ms) ? ' on' : ''}" title="Favorite this team" aria-pressed="${S && S.isTeamStarred(ms) ? 'true' : 'false'}">★ Favorite Team</button><button class="saveAll" title="Download all builds as skill template files (one zip; unzip into the game's Templates\\Skills folder in Documents)">Save All Builds</button></div></div>
-      <p class="lock-hint">Double-tap a skill to lock it.</p>
+      <p class="lock-hint">${lockGesture()} a skill to lock it. ${mouseUser() ? 'Point at a skill for its info box; move onto the box to use its buttons.' : 'Tap a skill for its info box.'}</p>
       <div class="tsummary">${chips}</div>${missed}<div class="trows">${rows}</div>${teamPlanHTML(ms)}`;
   }
   // 420.69.49 (AMG): a group summary under the skill bars of how the team should operate together.
@@ -2091,7 +2128,7 @@
     updateNeedMeters(ms);
     // attach real tooltip HTML (not escaped) and wire hover
     let tip = document.getElementById('skillTip');
-    if (!tip) { tip = document.createElement('div'); tip.id = 'skillTip'; tip.className = 'skill-tip'; document.body.appendChild(tip); }
+    if (!tip) { tip = document.createElement('div'); tip.id = 'skillTip'; tip.className = 'skill-tip'; document.body.appendChild(tip); wireTipBox(tip); }
     const show = e => {
       const el = e.currentTarget || e;
       if (!el._tipHTML) return;
@@ -2102,14 +2139,35 @@
       // object, not a MouseEvent, so the delayed tooltip still appears.
       if (e instanceof MouseEvent && (Date.now() - lastTouchClose < 700 || Date.now() - lastTouchAt < 700)) return;
       // 420.69.49: a box pinned open (to reach its Customize button) stays on its skill while the mouse crosses others.
-      if (pinned && pinned !== el && e instanceof MouseEvent) return;
+      if (pinned && pinned !== el && (e instanceof MouseEvent || e.hoverSwitch)) return;
+      // While a box someone has been reading is open, crossing another skill on the way to the box's buttons does
+      // not swap the box at once: it swaps only if the mouse stays on that skill for TIP_SWITCH_MS.
+      if (e instanceof MouseEvent && tipAnchor && tipAnchor !== el && tip.style.display === 'block' && tip.classList.contains('tip-mouse') && tip.classList.contains('tip-armed')) {
+        if (tipSwitchTimer) clearTimeout(tipSwitchTimer);
+        tipSwitchTimer = setTimeout(() => { tipSwitchTimer = null; if (el.isConnected && el.matches(':hover') && !tipHovered) show({ currentTarget: el, hoverSwitch: true }); }, TIP_SWITCH_MS);
+        return;
+      }
+      if (tipSwitchTimer) { clearTimeout(tipSwitchTimer); tipSwitchTimer = null; }
+      cancelTipHide();
       tip.innerHTML = el._tipHTML;
       tip.style.display = 'block';
+      // A mouse box can be entered (its buttons clicked, its text scrolled); a touch box keeps the old tap rules.
+      const viaMouse = e instanceof MouseEvent || !!e.viaMouse || !!e.hoverSwitch;
+      tip.classList.toggle('tip-mouse', viaMouse);
+      tip.classList.remove('tip-armed');
+      if (tipArmTimer) { clearTimeout(tipArmTimer); tipArmTimer = null; }
+      if (viaMouse) tipArmTimer = setTimeout(() => { tipArmTimer = null; if (tipAnchor === el) tip.classList.add('tip-armed'); }, e.viaMouse ? 0 : TIP_ARM_MS);
+      tipAnchor = el;
       placeTip(tip, el.getBoundingClientRect());
     };
     // Touch screens: a tap pins the tooltip (the browser sends mouseleave as soon as the finger lifts);
-    // the next tap elsewhere or a scroll closes it.
-    const hide = () => { if (!pinned) tip.style.display = 'none'; };
+    // the next tap elsewhere or a scroll closes it. Mouse: leaving the skill closes the box after a short
+    // delay, unless the mouse has moved onto the box.
+    const hide = () => {
+      if (pinned || tip.querySelector('.tt-err')) return;
+      if (tip.classList.contains('tip-mouse')) scheduleTipHide();
+      else tip.style.display = 'none';
+    };
     // cards
     document.querySelectorAll('#cards .card').forEach((cardEl, ci) => {
       const m = ms[ci];
@@ -2180,16 +2238,60 @@
   let pinned = null, lastTouchClose = 0;
   function hideTip() {
     if (pinned) { pinned.classList.remove('pinned'); pinned = null; }
+    cancelTipHide();
+    if (tipSwitchTimer) { clearTimeout(tipSwitchTimer); tipSwitchTimer = null; }
+    tipAnchor = null; tipHovered = false;
     const tip = document.getElementById('skillTip');
     if (tip) { tip.style.display = 'none'; tip.classList.remove('pinned'); }
   }
-  function pinTip(el) {
+  function pinTip(el, viaMouse) {
     if (!el || !el._tipHTML || Date.now() - justLocked < 700) return;
     hideTip();
-    if (typeof el.onmouseenter === 'function') el.onmouseenter({ currentTarget: el });
+    if (typeof el.onmouseenter === 'function') el.onmouseenter({ currentTarget: el, viaMouse: !!viaMouse });
     pinned = el;
     el.classList.add('pinned');
     const tip = document.getElementById('skillTip'); if (tip) tip.classList.add('pinned');
+  }
+  function cancelTipHide() { if (tipHideTimer) { clearTimeout(tipHideTimer); tipHideTimer = null; } }
+  function scheduleTipHide(ms) {
+    cancelTipHide();
+    tipHideTimer = setTimeout(() => {
+      tipHideTimer = null;
+      if (pinned || tipHovered) return;
+      if (tipAnchor && tipAnchor.isConnected && tipAnchor.matches(':hover')) return;
+      const tip = document.getElementById('skillTip');
+      if (tip) tip.style.display = 'none';
+      tipAnchor = null;
+    }, ms == null ? 350 : ms);
+  }
+  // Keep an open box on its skill while the page scrolls; close it once the skill scrolls out of sight.
+  function followTip() {
+    const tip = document.getElementById('skillTip'), a = tipAnchor;
+    if (!tip || tip.style.display !== 'block') return;
+    if (!a || !a.isConnected || a.offsetParent === null) { hideTip(); return; }
+    const r = a.getBoundingClientRect();
+    const box = a.closest('.col-results, #setup');
+    const v = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    if (r.bottom <= v.top || r.top >= v.bottom || r.bottom <= 0 || r.top >= window.innerHeight) { hideTip(); return; }
+    placeTip(tip, r);
+  }
+  // 420.69.50 (Windows feedback): with a mouse the box itself can be entered, so its Customize and Never use
+  // buttons are reachable without the box closing, and the mouse wheel over the box scrolls the page under it
+  // (the box follows its skill) instead of closing it.
+  function wireTipBox(tip) {
+    tip.addEventListener('mouseenter', () => { if (tip.classList.contains('tip-mouse')) { tipHovered = true; cancelTipHide(); } });
+    tip.addEventListener('mouseleave', () => { tipHovered = false; if (!pinned && tip.classList.contains('tip-mouse')) scheduleTipHide(); });
+    tip.addEventListener('wheel', e => {
+      if (!tip.classList.contains('tip-mouse')) return;
+      const room = tip.scrollHeight - tip.clientHeight;
+      if (room > 1 && ((e.deltaY > 0 && tip.scrollTop < room - 1) || (e.deltaY < 0 && tip.scrollTop > 0))) return; // scroll the box's own text
+      const box = tipAnchor && tipAnchor.closest('.col-results, #setup');
+      if (box && box.scrollHeight > box.clientHeight + 1) {
+        e.preventDefault();
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.clientHeight : 1;
+        box.scrollTop += e.deltaY * unit;
+      }
+    }, { passive: false });
   }
   function skillFromEvent(e) {
     // A press on a skill's own Customize button is not a tap on the skill (no pin, no double-tap lock).
@@ -2214,9 +2316,9 @@
     noteTouch(e);
     const sk = skillFromEvent(e);
     if (!sk) {
-      if (e.target && e.target.closest && e.target.closest('#skillTip .tt-acts, #eliteDlg')) return;
+      if (e.target && e.target.closest && e.target.closest('#skillTip, #eliteDlg')) return;
       if (e.pointerType !== 'mouse') { hideTip(); lastTouchClose = Date.now(); lastTap = null; cancelTipDelay(); }
-      else if (pinned) hideTip();
+      else if (pinned || tipAnchor) hideTip();
       return;
     }
   });
@@ -2230,7 +2332,7 @@
     if (e.pointerType === 'mouse') {
       if (e.button !== 0) return;
       cancelTipDelay();
-      tipDelay = setTimeout(() => { tipDelay = null; pinTip(sk); }, DBL_MS);
+      tipDelay = setTimeout(() => { tipDelay = null; pinTip(sk, true); }, DBL_MS);
       return;
     }
     if (typeof e.button === 'number' && e.button !== 0) return;
@@ -2292,10 +2394,18 @@
     }
   });
   window.addEventListener('scroll', () => {
-    if (pinned) hideTip();
+    const tip = document.getElementById('skillTip');
+    if (pinned && !(tip && tip.classList.contains('tip-mouse'))) hideTip(); // touch: scrolling closes the box, as before
     lastTap = null;
     cancelTipDelay();
   }, { passive: true });
+  // Mouse box: any scroll (the results pane, the setup pane or the window) moves the box with its skill.
+  document.addEventListener('scroll', e => {
+    const tip = document.getElementById('skillTip');
+    if (!tip || tip.style.display !== 'block' || !tip.classList.contains('tip-mouse')) return;
+    if (e.target && e.target.nodeType === 1 && tip.contains(e.target)) return;
+    followTip();
+  }, { capture: true, passive: true });
   // Auto layout only: phone (max-width 520px), tablet (521–1099px, Fold inner / short landscape),
   // desktop (1100px+). The old Desktop view / Mobile toggle is gone; width decides the layout.
   const phoneMq = window.matchMedia('(max-width: 520px)');
@@ -2515,6 +2625,12 @@
         E.retuneLeftoverLine(result, i, oldAttr, newAttr, settings(), result.allegiance);
         retuned = leftover.length;
       }
+    }
+    // 420.69.50: replacing leftover skills re-sorts the bar, so a lock's slot can point at a different skill
+    // afterwards (the new pick then showed no padlock). Point every lock of this member at where its skill is now.
+    {
+      const nb = (result.members[i].bar || []).map(x => x && x.n);
+      slots[i].locked = parseLocks(slots[i].locked).map(l => { const k = nb.indexOf(l.n); return k >= 0 && k !== l.slot ? { n: l.n, slot: k } : l; });
     }
     if (st) {
       const warn = (result.warnings || []).filter(w => /^Main attribute \(/.test(w));

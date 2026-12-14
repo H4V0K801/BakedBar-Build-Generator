@@ -2079,10 +2079,16 @@
     // v420.69-20: a locked elite from a different attribute than the main attribute is allowed; the lock
     // satisfies the elite half of the main-attribute rule and must never fail generation.
     if (!errors.length && skills.length) {
+      // 420.69.50: check the locks as locks. legalAdd waives its build-taste rules for locked skills (a weak skill
+      // opening its own attribute line, weapon match, ashes on a fighter), and generation sets m._locks the same way.
+      // Without this, a lone Energy Surge, Power Drain, Blood is Power or Signet of Recall could not be locked at all.
+      const mv = Object.assign({}, m, { _locks: skills.slice() });
       const bar = [];
       for (const sk of skills) {
-        if (!legalAdd(m, bar, sk, allegiance)) {
-          errors.push('Locked skills cannot be used together: ' + sk.n + ' conflicts with ' + bar.map(x => x.n).join(', ') + ' (weapon line, elite, or a hard skill chain).');
+        if (!legalAdd(mv, bar, sk, allegiance)) {
+          errors.push(bar.length
+            ? 'Locked skills cannot be used together: ' + sk.n + ' conflicts with ' + bar.map(x => x.n).join(', ') + ' (weapon line, elite, upkeep, adrenaline, or a hard skill chain).'
+            : sk.n + ' cannot be locked on this bar (its upkeep, weapon type or allegiance does not fit this member).');
           break;
         }
         bar.push(sk);
