@@ -1,4 +1,4 @@
-/* BakedBar for Windows (420.69.50): the same app as Android and the web, in an Electron window.
+/* BakedBar for Windows and Mac (420.69.50): the same app as Android and the web, in an Electron window.
    The www/ folder is served from app://bakedbar/ (a private, secure origin), so the page's Content-Security-Policy,
    the Web Worker search, localStorage (Favorites, History, settings) and the clipboard work as they do in a browser.
    Nothing here talks to the network: links to web pages and email open in the default browser and mail app. */
@@ -13,7 +13,8 @@ const WWW = fs.existsSync(path.join(__dirname, 'www', 'index.html')) ? path.join
 const ORIGIN = 'app://bakedbar';
 const START = ORIGIN + '/index.html';
 const TITLE = 'BakedBar: Build Generator';
-const FEEDBACK = 'mailto:alphametagamma420@gmail.com?subject=' + encodeURIComponent('BakedBar feedback (v' + app.getVersion() + ', Windows)');
+const IS_MAC = process.platform === 'darwin';
+const FEEDBACK = 'mailto:alphametagamma420@gmail.com?subject=' + encodeURIComponent('BakedBar feedback (v' + app.getVersion() + ', ' + (IS_MAC ? 'Mac' : 'Windows') + ')');
 
 // No explicit AppUserModelID: Windows then groups the window with the Start Menu and desktop shortcuts by the exe.
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
@@ -49,9 +50,13 @@ function run(js) { if (win && !win.isDestroyed()) win.webContents.executeJavaScr
 
 function buildMenu() {
   const zoom = d => { if (!win) return; const wc = win.webContents; wc.setZoomLevel(d === 0 ? 0 : Math.max(-3, Math.min(4, wc.getZoomLevel() + d))); };
+  const generate = { label: 'Generate', accelerator: 'CmdOrCtrl+G', click: () => run("(document.getElementById('generate')||{click(){}}).click()") };
+  const about = { label: 'About BakedBar', click: () => run('window.BakedBarAbout && window.BakedBarAbout.open()') };
   const template = [
-    { label: '&File', submenu: [
-      { label: 'Generate', accelerator: 'CmdOrCtrl+G', click: () => run("(document.getElementById('generate')||{click(){}}).click()") },
+    // Mac: the first menu is the app menu (About, Hide, Quit with Cmd+Q), as every Mac app has.
+    ...(IS_MAC ? [{ label: app.name, submenu: [about, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] }] : []),
+    { label: '&File', submenu: IS_MAC ? [generate, { type: 'separator' }, { role: 'close' }] : [
+      generate,
       { type: 'separator' },
       { role: 'quit', label: 'Exit', accelerator: 'Alt+F4' }
     ] },
@@ -62,17 +67,18 @@ function buildMenu() {
       { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => zoom(-0.5) },
       { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => zoom(0) },
       { type: 'separator' },
-      { role: 'togglefullscreen', label: 'Full Screen', accelerator: 'F11' },
+      { role: 'togglefullscreen', label: 'Full Screen', accelerator: IS_MAC ? 'Ctrl+Cmd+F' : 'F11' },
       { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => win && win.reload() }
     ] },
     { label: '&Help', submenu: [
       { label: 'How to use BakedBar', accelerator: 'F1', click: () => run("(document.getElementById('howTo')||{click(){}}).click()") },
-      { label: 'About BakedBar', click: () => run('window.BakedBarAbout && window.BakedBarAbout.open()') },
+      ...(IS_MAC ? [] : [about]),
       { label: 'Privacy Policy', click: () => win && win.loadURL(ORIGIN + '/privacy.html') },
       { label: 'Give feedback', click: () => shell.openExternal(FEEDBACK) },
       { type: 'separator' },
       { label: 'Developer Tools', accelerator: 'CmdOrCtrl+Shift+I', click: () => win && win.webContents.toggleDevTools() }
-    ] }
+    ] },
+    ...(IS_MAC ? [{ role: 'windowMenu' }] : [])
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }

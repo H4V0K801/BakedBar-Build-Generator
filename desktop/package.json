@@ -2,14 +2,15 @@
   "name": "bakedbar-desktop",
   "productName": "BakedBar",
   "version": "420.69.50",
-  "description": "BakedBar: Build Generator for Windows",
+  "description": "BakedBar: Build Generator for Windows and Mac",
   "author": "BakedBar",
   "license": "UNLICENSED",
   "private": true,
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis portable --x64 --publish never"
+    "dist": "electron-builder --win nsis portable --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg zip --x64 --arm64 --publish never"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -19,16 +20,27 @@
     "appId": "com.bakedbar.buildgen.desktop",
     "productName": "BakedBar",
     "copyright": "BakedBar",
-    "directories": { "output": "dist", "buildResources": "build" },
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
     "files": [
       "main.js",
       "package.json",
       "build/icon.png",
       "build/icon.ico",
-      { "from": "../www", "to": "www", "filter": ["**/*"] }
+      {
+        "from": "../www",
+        "to": "www",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "asar": true,
-    "electronLanguages": ["en-US"],
+    "electronLanguages": [
+      "en-US"
+    ],
     "win": {
       "icon": "build/icon.ico",
       "legalTrademarks": "Unofficial fan project, not affiliated with ArenaNet or NCSOFT",
@@ -52,6 +64,25 @@
     },
     "portable": {
       "artifactName": "BakedBar-${version}-Portable.${ext}"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.utilities",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "BakedBar-${version}-Mac-${arch}.${ext}",
+      "extendInfo": {
+        "NSHumanReadableCopyright": "Unofficial fan project, not affiliated with ArenaNet or NCSOFT"
+      }
+    },
+    "dmg": {
+      "title": "BakedBar ${version}",
+      "artifactName": "BakedBar-${version}-Mac-${arch}.${ext}"
     }
   }
 }
