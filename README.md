@@ -10,6 +10,13 @@ BakedBar is in closed testing on Google Play. Three steps, in this order:
 
 It can take a few minutes after step 2 before the Play Store page lets you install.
 
+## Support BakedBar
+BakedBar is free and always will be. If it helps you and you'd like to say thanks, you can leave a donation on PayPal:
+
+**[Donate with PayPal](https://paypal.me/aarongee1)**
+
+Donations are optional and unlock nothing. They go straight to the developer through PayPal, and BakedBar never sees your payment details.
+
 ## Downloads
 All files are on the [latest release](https://github.com/H4V0K801/BakedBar-Build-Generator/releases/latest).
 
