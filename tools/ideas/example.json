@@ -1,0 +1,29 @@
+{
+ "profession": "Warrior",
+ "ideas": [
+  { "id": "war-00-001", "p": "Warrior", "role": "physical", "name": "Hundred Blades bleed cleave",
+    "core": ["Hundred Blades", "Sever Artery", "Gash"], "line": "Swordsmanship",
+    "with": ["Monk", "Ranger", "Dervish"], "extra": { "Monk": ["Mending Touch"], "Ranger": ["Troll Unguent"] },
+    "fill": ["speed", "heal_self"],
+    "why": "Hundred Blades hits every adjacent foe, Sever Artery bleeds the target and Gash turns the bleed into a Deep Wound.",
+    "play": "Open with Sever Artery, follow with Gash, then keep Hundred Blades up while in a crowd." },
+  { "id": "war-00-002", "p": "Warrior", "role": "physical", "name": "Backbreaker into Aftershock",
+    "core": ["Backbreaker", "Hammer Bash", "Aftershock"], "line": "Hammer Mastery",
+    "with": ["Elementalist"],
+    "fill": ["speed", "heal_self"],
+    "why": "Long hammer knockdowns set up Aftershock, which deals extra damage to knocked-down foes around you.",
+    "play": "Knock the target down with Backbreaker or Hammer Bash, then cast Aftershock while it is still down." },
+  { "id": "war-00-003", "p": "Warrior", "role": "physical", "name": "Earth Shaker crowd lock",
+    "core": ["Earth Shaker", "Crushing Blow", "Heavy Blow"], "line": "Hammer Mastery",
+    "with": ["any"],
+    "fill": ["adren_gain_self", "speed"],
+    "why": "Earth Shaker floors everything adjacent; Crushing Blow and Heavy Blow punish the knocked-down foes.",
+    "play": "Build adrenaline on the main target, then drop Earth Shaker in the middle of the pack and follow up." }
+ ],
+ "splash": [
+  { "id": "splash-war-01", "kind": "splash", "s": "Warrior", "skills": ["Healing Signet"], "roles": ["physical"],
+    "why": "A free self heal for any melee primary; no energy, so it works even when the bar is starved." },
+  { "id": "splash-war-02", "kind": "splash", "s": "Warrior", "skills": ["Shield Bash"], "roles": ["physical", "support"],
+    "why": "A Strength skill: the grip's fixed +5 makes it usable on any /W without spending points, and it blocks the next attack skill." }
+ ]
+}
