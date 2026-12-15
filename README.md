@@ -23,7 +23,7 @@ All files are on the [latest release](https://github.com/H4V0K801/BakedBar-Build
 | Platform | File | Notes |
 |---|---|---|
 | Android | `BakedBar-<version>.apk` | Install directly (allow "Install unknown apps"). Google Play is the easier way and updates itself. |
-| Windows | `BakedBar-Setup-<version>.exe` | Installer, no admin needed. SmartScreen: **More info > Run anyway**. |
+| Windows | `BakedBar-<version>-Setup.exe` | Installer, no admin needed. SmartScreen: **More info > Run anyway**. |
 | Windows | `BakedBar-<version>-Portable.exe` | One file, runs without installing. |
 | Mac (Apple Silicon, M1 and later) | `BakedBar-<version>-Mac-arm64.dmg` | Open the .dmg and drag BakedBar to Applications. |
 | Mac (Intel) | `BakedBar-<version>-Mac-x64.dmg` | Same as above. |
